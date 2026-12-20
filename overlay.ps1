@@ -65,7 +65,6 @@ $colors = @{
     surplus = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(110, 190, 255))
 }
 $panel  = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(150, 32, 32, 34))
-$ring   = New-Object Drawing.Pen ([Drawing.Color]::FromArgb(230, 235, 235, 235)), 1.5
 $line   = New-Object Drawing.Pen $orange, 2
 $script:images = @{}
 function Get-Icon($cls) {
@@ -81,7 +80,7 @@ function Get-Icon($cls) {
 function New-Panel($data) {
     $rows = @(if ($data) { $data.rows })
     $info = if ($data -and $data.title -match 'as of ([^,]+), ([^,]+), tier (\d+)') { "$($Matches[2])  $([char]0xB7)  tier $($Matches[3])  $([char]0xB7)  $($Matches[1])" } elseif ($data) { $data.title } else { 'loading inventory ...' }
-    $rowH = 24; $pad = 10; $ringD = 20; $icon = 14
+    $rowH = 24; $pad = 10; $ringD = 18; $icon = 18   # ringD: the room for the icon
     $measure = [Drawing.Graphics]::FromImage((New-Object Drawing.Bitmap 1, 1))
     $exact = [Drawing.StringFormat]::GenericTypographic   # measures the text itself, no padding around it
     $nameW = 0; foreach ($r in $rows) { $nameW = [Math]::Max($nameW, $measure.MeasureString("$($r.name): +$($r.n)", $fonts.row, 999, $exact).Width) }
@@ -105,7 +104,6 @@ function New-Panel($data) {
             if ($data.more) { & $more $data.more $grey; $y += 18; $data.more = 0 }
             $y += 6; $prev = $r.kind
         }
-        $g.DrawEllipse($ring, $pad, $y + 1, $ringD, $ringD)
         $img = Get-Icon $r.cls
         if ($img) { $g.DrawImage($img, $pad + ($ringD - $icon) / 2, $y + 1 + ($ringD - $icon) / 2, $icon, $icon) }
         $x = $pad + $ringD + 8
@@ -118,16 +116,18 @@ function New-Panel($data) {
     if ($data.moreSurplus) { & $more $data.moreSurplus $colors.surplus }
     $g.Dispose()
 
-    # curved like the game's HUD at the right edge of the screen: every column a little taller towards the
-    # outside, around the panel's middle (the middle of the screen). Measured on the game's own panels:
-    # about 0.2 / screen height per pixel of width (the objective panel's right edge is ~7 % taller).
-    $k = 0.2 / [Windows.Forms.Screen]::PrimaryScreen.Bounds.Height
-    $H = [int][Math]::Ceiling($h * (1 + $k * $w)) + 1
+    # curved like the game's HUD, as if on a bent screen around you: each column taller the further it is
+    # from the middle of the screen, growing with the square of that distance, so the edges are arcs
+    $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $left = $screen.Width - $w - 20   # where the panel sits, see the 50 ms timer
+    $grow = { param($x) 1 + 0.4 * [Math]::Pow(($left + $x - $screen.Width / 2) / ($screen.Width / 2), 2) }
+    $base = & $grow 0
+    $H = [int][Math]::Ceiling($h * (& $grow $w) / $base) + 1
     $out = New-Object Drawing.Bitmap $w, $H, ([Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [Drawing.Graphics]::FromImage($out)
     $g.Clear([Drawing.Color]::Transparent); $g.InterpolationMode = 'HighQualityBilinear'; $g.PixelOffsetMode = 'Half'
     for ($x = 0; $x -lt $w; $x++) {
-        $colH = $h * (1 + $k * $x)
+        $colH = $h * (& $grow $x) / $base
         $dest = New-Object Drawing.RectangleF($x, (($H - $colH) / 2), 1, $colH)
         $g.DrawImage($flat, $dest, (New-Object Drawing.RectangleF($x, 0, 1, $h)), [Drawing.GraphicsUnit]::Pixel)
     }
