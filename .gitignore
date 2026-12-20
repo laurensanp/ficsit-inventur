@@ -1,0 +1,7 @@
+node_modules/
+settings.json
+status.txt
+*.log
+mod/FicsitInventur/Binaries/
+mod/FicsitInventur/Intermediate/
+mod/FicsitInventur/Saved/

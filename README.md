@@ -1,0 +1,53 @@
+# ficsit-inventur
+
+Overlay for Satisfactory: shows at the top right of the game what your inventory is missing from your target list.
+You set once what you always want to carry (say 200 Steel Beams, 500 Concrete), and the overlay tells you what you are short of right now.
+
+## Install, update, settings, uninstall
+
+In PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/laurensanp/ficsit-inventur/main/install.ps1 | iex
+```
+
+The first run shows your current inventory as a template and opens the settings for your target list.
+Run it again for `[1] Update  [2] Settings  [3] Uninstall  [0] Cancel`.
+
+## How it works
+
+- The client mod `FicsitInventur` (folder [`mod`](mod)) runs in your game and writes your pioneer's inventory, equipment slots included, to `%LOCALAPPDATA%\ficsit-inventur\inventory.json` whenever it changes. The server does not need the mod, and you need no admin password.
+- The overlay picks up the change within 2 seconds and shows what is missing from your target list.
+- Item names come from the docs the game ships (`CommunityResources\Docs\en-US.json`), so they match the game. Playing in another language: set `language`, for example `de`.
+- The overlay shows only while Satisfactory is in front, and clicks pass through it. Quit and Settings are in its tray icon.
+- The mod needs the Satisfactory Mod Loader (SML) in your game. To build it, see [mod/BUILD.md](mod/BUILD.md).
+
+**Without the mod**, if you are an admin on the server: set `"source": "server"`. It then fetches the newest autosave every few minutes through the official dedicated server API (port 7777). That needs the admin password or an API token (`server.GenerateAPIToken` in the server console). The server certificate is pinned on the first connection; if it changes, the program stops before the password or token goes out.
+
+**Satisfactory must run in "Borderless Window" display mode.** In real fullscreen no window can sit on top.
+
+## Settings (`settings.json`)
+
+| Field | Meaning |
+|---|---|
+| `source` | `mod` (default) or `server` |
+| `server` | Only with `source: server`: address with port, e.g. `my-server.example:7777` |
+| `password` / `token` | Admin password or API token (the token wins) |
+| `player` | Only with `source: server`: your player name, if several people play on the server |
+| `certificate` | Pinned fingerprint of the server certificate; clear it after setting the server up again |
+| `gameFolder` | Satisfactory install folder, for the item names |
+| `language` | Language of the item names, a file name from `CommunityResources\Docs` (default `en-US`) |
+| `minutes` | Only with `source: server`: how often to check again |
+| `target` | What you want to carry: `{ "Steel Beam": 200, "Concrete": 500 }` |
+
+The password and token (only with `source: server`) are stored in plain text in that file. Do not share the file.
+
+## Development
+
+```powershell
+npm install
+npm test
+node inventur.mjs path\to\save.sav
+```
+
+`SAVE=path\to\file.sav npm test` also checks reading a real save.
