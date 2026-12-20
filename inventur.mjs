@@ -7,13 +7,14 @@ import https from 'node:https';
 import path from 'node:path';
 import { Parser } from '@etothepii/satisfactory-file-parser';
 
-export const VERSION = '0.4.0';
+export const VERSION = '0.5.0';
 const DIR = import.meta.dirname;
 const SETTINGS = path.join(DIR, 'settings.json');
 const LOG = path.join(DIR, 'ficsit-inventur.log');
 // The client mod (mod/FicsitInventur) writes your inventory here
 export const MOD_FILE = path.join(process.env.LOCALAPPDATA ?? '', 'ficsit-inventur', 'inventory.json');
 const FREE_SLOTS = 6;   // kept free for what you pick up on the way
+const MAX_STACKS = 2;   // no automatic amount asks for more than this
 const DEFAULTS = {
   source: 'mod',
   server: 'my-server.example:7777',
@@ -222,6 +223,13 @@ export async function evaluate(cfg, file) {
   const own = cfg.presets?.[cfg.preset];
   const auto = own ? { tier: -1, target: {}, fixed: own }
     : cfg.auto && schematics?.length ? autoTarget(docs, schematics, PRESETS.includes(cfg.preset) ? cfg.preset : 'build') : null;   // schematics only come from the mod
+  const stack = (c) => Number(docs[c]?.mCachedStackSize) || 100;
+  const carriable = (c) => !/Equipment|Building|Vehicle/.test(docs[c]?.group ?? 'Equipment');
+  if (auto && !own) {
+    // at most 2 stacks of anything; whatever else you carry counts as needed too: kept up to one stack, never asked for more
+    for (const c of Object.keys(auto.target)) auto.target[c] = Math.min(auto.target[c], MAX_STACKS * stack(c));
+    for (const c of Object.keys(have)) if (carriable(c) && !auto.target[c]) auto.target[c] = Math.min(have[c], stack(c));
+  }
   if (auto && slots) {
     // your own entries come first; worn equipment takes no inventory slot; 6 slots stay free for pickups
     const resolve = resolver(have, names);
@@ -244,9 +252,8 @@ export async function evaluate(cfg, file) {
   const more = missing.length - SHOWN;
   if (more > 0) missing.length = SHOWN;
   // too much: parts you carry beyond the target, the ones that take the most slots first
-  const stack = (c) => Number(docs[c]?.mCachedStackSize) || 100;
   const surplus = Object.entries(have)
-    .filter(([c]) => !/Equipment|Building|Vehicle/.test(docs[c]?.group ?? 'Equipment'))
+    .filter(([c]) => carriable(c))
     .map(([c, n]) => [names[c] ?? c, n - (wanted[c] ?? 0), c])
     .filter(([, n]) => n > 0)
     .sort((a, b) => b[1] / stack(b[2]) - a[1] / stack(a[2]))

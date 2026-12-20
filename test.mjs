@@ -108,3 +108,17 @@ test('too much: parts beyond the target come as surplus rows', async () => {
   ]);
   assert.match(r.text, /Too much:\nConcrete\s+400/);
 });
+
+test('what you carry counts as needed, up to one stack; automatic amounts stop at 2 stacks', async () => {
+  const { evaluate } = await import('./inventur.mjs');
+  const os = await import('node:os');
+  const gameFolder = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Satisfactory';
+  if (!fs.existsSync(gameFolder)) return;   // needs the game's docs
+  const file = `${os.tmpdir()}/fi-test-carry.json`;
+  fs.writeFileSync(file, JSON.stringify({ player: 'me', slots: 60, schematics: ['Schematic_StartingRecipes_C', 'Schematic_1-1_C'],
+    items: { Desc_Gunpowder_C: 26, Desc_Silica_C: 800 } }));
+  const r = await evaluate({ gameFolder, language: 'en-US', player: '', auto: true, preset: 'build', target: {} }, file);
+  assert.ok(!r.rows.some((x) => x.cls === 'Desc_Gunpowder_C'));   // 26 carried: fine, not asked for more
+  assert.deepEqual(r.rows.find((x) => x.cls === 'Desc_Silica_C'), { kind: 'surplus', cls: 'Desc_Silica_C', name: 'Silica', n: 600 });   // one stack of 200 kept
+  assert.ok(r.rows.filter((x) => x.kind === 'missing').every((x) => x.n <= 1000));   // concrete: 2 stacks of 500
+});
