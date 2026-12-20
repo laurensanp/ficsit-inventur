@@ -1,7 +1,7 @@
 # ficsit-inventur: install, update, settings, uninstall
 #   irm https://raw.githubusercontent.com/laurensanp/ficsit-inventur/main/install.ps1 | iex
 & {
-$version = '0.11.1'   # same as the release tag; Stellwerk reads this line
+$version = '0.11.2'   # same as the release tag; Stellwerk reads this line
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $Name    = 'ficsit-inventur'

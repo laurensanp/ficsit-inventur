@@ -62,7 +62,7 @@ $colors = @{
     missing = New-Object Drawing.SolidBrush $orange
     surplus = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(120, 195, 255))
 }
-$panel  = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(222, 46, 54, 68))   # the HUD's slate blue
+$panel  = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(160, 20, 20, 22))   # the HUD: neutral dark grey, 63 % (measured: sky 120,160,210 shows as 58,70,88)
 $line   = New-Object Drawing.Pen $orange, 2
 $en     = [Globalization.CultureInfo]::GetCultureInfo('en-US')
 $script:images = @{}
