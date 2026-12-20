@@ -1,6 +1,6 @@
 # Building the client mod
 
-The mod `FicsitInventur` reads your pioneer's inventory in the game and writes it every 2 seconds
+The mod `FicsitInventur` reads your pioneer's inventory and the bought schematics in the game and writes them every 2 seconds
 (only on changes) to `%LOCALAPPDATA%\ficsit-inventur\inventory.json`. It changes nothing in the game and
 sends nothing to the server. `RequiredOnRemote: false`: the server needs neither the mod nor SML.
 

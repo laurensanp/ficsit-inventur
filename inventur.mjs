@@ -7,7 +7,7 @@ import https from 'node:https';
 import path from 'node:path';
 import { Parser } from '@etothepii/satisfactory-file-parser';
 
-export const VERSION = '0.1.2';
+export const VERSION = '0.2.0';
 const DIR = import.meta.dirname;
 const SETTINGS = path.join(DIR, 'settings.json');
 const LOG = path.join(DIR, 'ficsit-inventur.log');
@@ -23,8 +23,56 @@ const DEFAULTS = {
   gameFolder: 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Satisfactory',
   language: 'en-US',
   minutes: 5,
+  auto: true,
   target: {},
 };
+
+// Automatic target from what is unlocked (the mod lists the bought schematics, the game's docs say what they unlock):
+// every solid part you can make counts, weighted by how much the unlocked buildings use it,
+// plus the cost of the milestones still open in your current tier. "target" in settings.json wins.
+const classes = (text) => [...String(text ?? '').matchAll(/\.([\w-]+_C)\\?'"?(?:,Amount=(\d+))?/g)].map(([, c, n]) => [c, Number(n ?? 1)]);
+const roundUp = (n) => Math.ceil(n / 50) * 50;
+const MAX = 2000;   // a building with many variants (foundations) must not ask for ten thousand concrete
+
+// Cut the automatic amounts down to what fits in your inventory, keeping the order of need:
+// every part gets one stack first (most-needed first), the slots left go to the big ones in proportion.
+export function fitSlots(target, docs, free) {
+  const stack = (c) => Number(docs[c]?.mCachedStackSize) || 100;
+  const order = Object.keys(target).sort((a, b) => target[b] - target[a]);
+  const wanted = Object.fromEntries(order.map((c) => [c, Math.ceil(target[c] / stack(c))]));
+  const total = order.reduce((sum, c) => sum + wanted[c], 0);
+  if (total <= free) return target;
+  const kept = order.slice(0, Math.max(0, free));
+  const give = Object.fromEntries(kept.map((c) => [c, 1]));
+  const extra = kept.reduce((sum, c) => sum + wanted[c] - 1, 0);
+  let left = free - kept.length;
+  const share = left;
+  for (const c of kept) { const n = extra ? Math.floor((wanted[c] - 1) * share / extra) : 0; give[c] += n; left -= n; }
+  for (const c of kept) if (left > 0 && give[c] < wanted[c]) { give[c]++; left--; }
+  return Object.fromEntries(kept.map((c) => [c, Math.min(target[c], give[c] * stack(c))]));
+}
+
+export function autoTarget(docs, bought) {
+  const owned = new Set(bought);
+  const recipes = new Set(bought.flatMap((s) => (docs[s]?.mUnlocks ?? []).flatMap((u) => classes(u.mRecipes).map(([c]) => c))));
+  const isPart = (c) => docs[c]?.mForm === 'RF_SOLID' && /Descriptor(Biomass|NuclearFuel)?$|AmmoType/.test(docs[c].group) && !/Building|Vehicle|Equipment/.test(docs[c].group);
+  const want = {}, use = {};
+  const raise = (c, n) => { if (isPart(c)) want[c] = Math.max(want[c] ?? 0, n); };
+  for (const r of recipes) {
+    const recipe = docs[r];
+    if (!recipe) continue;
+    for (const [c] of classes(recipe.mProduct)) raise(c, 50);   // you can make it: keep at least a little (ores and wood are never products)
+    // what the build gun needs counts most; one-off buildings (Space Elevator, AWESOME Shop) count at most 50 each
+    if (/BuildGun/.test(recipe.mProducedIn)) for (const [c, n] of classes(recipe.mIngredients)) use[c] = (use[c] ?? 0) + Math.min(n, 50);
+  }
+  for (const [c, n] of Object.entries(use)) if (want[c]) raise(c, Math.min(MAX, roundUp(n * 4)));
+  const tier = Math.max(-1, ...bought.filter((s) => docs[s]?.mType === 'EST_Milestone').map((s) => Number(docs[s].mTechTier)));
+  for (const [s, d] of Object.entries(docs)) {
+    if (d.mType !== 'EST_Milestone' || owned.has(s) || Number(d.mTechTier) > tier) continue;
+    for (const [c, n] of classes(d.mCost)) raise(c, n);
+  }
+  return { tier, target: want };
+}
 const SLOTS = ['mInventory', 'mArmsEquipmentSlot', 'mBackEquipmentSlot', 'mLegsEquipmentSlot', 'mHeadEquipmentSlot', 'mBodyEquipmentSlot'];
 
 const log = (text) => fs.appendFileSync(LOG, `${new Date().toISOString()} ${text}\n`);
@@ -99,26 +147,34 @@ export function inventoriesFromSave(buf) {
   return result;
 }
 
-// Class name -> display name, from the docs the game ships (CommunityResources/Docs/<language>.json)
-export function itemNames(gameFolder, language = 'en-US') {
+// Every class in the docs the game ships (CommunityResources/Docs/<language>.json), with its group
+export function gameDocs(gameFolder, language = 'en-US') {
   const file = path.join(gameFolder, 'CommunityResources', 'Docs', `${language}.json`);
   if (!fs.existsSync(file)) return {};
   const raw = fs.readFileSync(file);
   const text = (raw[0] === 0xff ? raw.toString('utf16le') : raw.toString('utf8')).replace(/^\uFEFF/, '');
-  return Object.fromEntries(JSON.parse(text).flatMap((g) => g.Classes).filter((c) => c.mDisplayName).map((c) => [c.ClassName, c.mDisplayName]));
+  return Object.fromEntries(JSON.parse(text).flatMap((g) => g.Classes.map((c) => [c.ClassName, { ...c, group: g.NativeClass.replace(/^.*\.|'$/g, '') }])));
 }
 
+// Class name -> display name
+export const itemNames = (docs) => Object.fromEntries(Object.entries(docs).filter(([, c]) => c.mDisplayName).map(([k, c]) => [k, c.mDisplayName]));
+
 // target: { name or class: amount } -> { missing: [[name, have, want]], unknown: [name] }
-export function compare(have, target, names) {
-  // Recipes and sink entries share the item's name: the first class wins, unless you own another one
+// Display name or class -> class. Recipes and sink entries share the item's name: the first class wins, unless you own another one
+function resolver(have, names) {
   const byName = {};
   for (const [cls, n] of Object.entries(names)) {
     const key = n.toLowerCase();
     if (!byName[key] || (have[cls] !== undefined && have[byName[key]] === undefined)) byName[key] = cls;
   }
+  return (entry) => byName[entry.toLowerCase()] ?? (names[entry] || have[entry] !== undefined ? entry : null);
+}
+
+export function compare(have, target, names) {
+  const resolve = resolver(have, names);
   const missing = [], unknown = [];
   for (const [entry, want] of Object.entries(target)) {
-    const cls = byName[entry.toLowerCase()] ?? (names[entry] || have[entry] !== undefined ? entry : null);
+    const cls = resolve(entry);
     if (!cls) { unknown.push(entry); continue; }
     const count = have[cls] ?? 0;
     if (count < want) missing.push([names[cls] ?? entry, count, want]);
@@ -130,8 +186,8 @@ export function compare(have, target, names) {
 async function fetchInventories(cfg, file = cfg.source === 'mod' ? MOD_FILE : undefined) {
   if (file?.endsWith('.json')) {
     if (!fs.existsSync(file)) throw new Error('No data from the mod yet. Start the game with the mod and join a world.');
-    const { player, items } = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return { inventories: { [player || 'me']: items }, asOf: fs.statSync(file).mtime.toLocaleTimeString('en-GB') };
+    const { player, items, schematics, slots } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return { inventories: { [player || 'me']: items }, schematics, slots, asOf: fs.statSync(file).mtime.toLocaleTimeString('en-GB') };
   }
   if (file) return { inventories: inventoriesFromSave(fs.readFileSync(file)), asOf: path.basename(file) };
   const { buf, asOf } = await saveFromServer(cfg);
@@ -140,22 +196,41 @@ async function fetchInventories(cfg, file = cfg.source === 'mod' ? MOD_FILE : un
 
 // One pass: fetch the inventory, compare, return the text for the overlay/console
 export async function check(cfg, file) {
-  const { inventories, asOf } = await fetchInventories(cfg, file);
+  const { inventories, asOf, schematics, slots } = await fetchInventories(cfg, file);
   const players = Object.keys(inventories);
   const me = players.length === 1 ? players[0] : players.find((p) => p.toLowerCase() === cfg.player.toLowerCase());
   if (!me) return `Which player are you? Set "player" in settings.json:\n  ${players.join('\n  ')}`;
 
-  const names = itemNames(cfg.gameFolder, cfg.language);
+  const docs = gameDocs(cfg.gameFolder, cfg.language);
+  const names = itemNames(docs);
   const have = inventories[me];
-  if (!Object.keys(cfg.target).length) {
+  const auto = cfg.auto && schematics?.length ? autoTarget(docs, schematics) : null;   // schematics only come from the mod
+  if (auto && slots) {
+    // your own entries come first; worn equipment takes no inventory slot; 3 slots stay free for pickups
+    const resolve = resolver(have, names);
+    let free = slots - 3;
+    for (const [entry, n] of Object.entries(cfg.target)) {
+      const c = resolve(entry);
+      if (c) delete auto.target[c];
+      if (!/Equipment/.test(docs[c]?.group ?? '')) free -= Math.ceil(n / (Number(docs[c]?.mCachedStackSize) || 100));
+    }
+    auto.target = fitSlots(auto.target, docs, free);
+  }
+  const target = { ...auto?.target, ...cfg.target };
+  if (!Object.keys(target).length) {
     const template = Object.fromEntries(Object.entries(have).sort((a, b) => b[1] - a[1]).map(([cls, n]) => [names[cls] ?? cls, n]));
     return `No target list yet. This is what you carry now, as a template for "target":\n${JSON.stringify(template, null, 2)}`;
   }
-  const { missing, unknown } = compare(have, cfg.target, names);
+  const { missing, unknown } = compare(have, target, names);
+  const SHOWN = 15;   // the overlay stays small: most-needed first
+  if (auto) missing.sort((a, b) => b[2] - a[2] || (b[2] - b[1]) - (a[2] - a[1]));
+  const more = missing.length - SHOWN;
+  if (more > 0) missing.length = SHOWN;
   const width = Math.max(0, ...missing.map(([n]) => n.length));
   return [
-    missing.length ? `Missing (as of ${asOf}):` : `All there (as of ${asOf})`,
+    (missing.length ? `Missing (as of ${asOf}` : `All there (as of ${asOf}`) + (auto?.tier >= 0 ? `, tier ${auto.tier})` : ')') + (missing.length ? ':' : ''),
     ...missing.map(([name, count, want]) => `${name.padEnd(width)} ${String(want - count).padStart(5)}`),
+    ...(more > 0 ? [`... and ${more} more`] : []),
     ...unknown.map((u) => `? "${u}" unknown`),
   ].join('\n');
 }

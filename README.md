@@ -11,13 +11,14 @@ In PowerShell:
 irm https://raw.githubusercontent.com/laurensanp/ficsit-inventur/main/install.ps1 | iex
 ```
 
-The first run shows your current inventory as a template and opens the settings for your target list.
+The target list fills itself from your progress; the first run opens the settings in case you want to add your own items.
 Run it again for `[1] Update  [2] Settings  [3] Uninstall  [0] Cancel`.
 
 ## How it works
 
 - The client mod `FicsitInventur` (folder [`mod`](mod)) runs in your game and writes your pioneer's inventory, equipment slots included, to `%LOCALAPPDATA%\ficsit-inventur\inventory.json` whenever it changes. The server does not need the mod, and you need no admin password.
-- The overlay picks up the change within 2 seconds and shows what is missing from your target list.
+- The mod also writes which schematics your game has bought (milestones, MAM, alternates). From the game's docs the overlay works out every part you can make now, and how much of it to carry: the more the unlocked buildings use a part, the more it asks for, and the cost of the milestones still open in your tier counts too. Your own `target` entries replace those amounts.
+- The overlay picks up the change within 2 seconds and shows what is missing, most-needed first (at most 15 lines).
 - Item names come from the docs the game ships (`CommunityResources\Docs\en-US.json`), so they match the game. Playing in another language: set `language`, for example `de`.
 - The overlay shows only while Satisfactory is in front, and clicks pass through it. Quit and Settings are in its tray icon.
 - The mod needs the Satisfactory Mod Loader (SML) in your game. To build it, see [mod/BUILD.md](mod/BUILD.md).
@@ -38,7 +39,8 @@ Run it again for `[1] Update  [2] Settings  [3] Uninstall  [0] Cancel`.
 | `gameFolder` | Satisfactory install folder, for the item names |
 | `language` | Language of the item names, a file name from `CommunityResources\Docs` (default `en-US`) |
 | `minutes` | Only with `source: server`: how often to check again |
-| `target` | What you want to carry: `{ "Steel Beam": 200, "Concrete": 500 }` |
+| `auto` | `true` (default): build the target list from your progress (needs the mod) |
+| `target` | Your own amounts, on top of or instead of the automatic ones: `{ "Steel Beam": 200, "Chainsaw": 1 }` |
 
 The password and token (only with `source: server`) are stored in plain text in that file. Do not share the file.
 

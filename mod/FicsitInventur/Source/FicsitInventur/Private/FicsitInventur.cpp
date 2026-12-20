@@ -1,4 +1,4 @@
-// Ficsit-Inventur: every 2 seconds, writes the local pioneer's inventory to a JSON file,
+// Ficsit-Inventur: every 2 seconds, writes the local pioneer's inventory and bought schematics to a JSON file,
 // only when something changed. Read-only: changes nothing in the game, sends nothing to the server.
 #include "Modules/ModuleManager.h"
 #include "Containers/Ticker.h"
@@ -14,6 +14,8 @@
 #include "FGInventoryComponent.h"
 #include "FGInventoryComponentEquipment.h"
 #include "Equipment/FGEquipment.h"
+#include "FGSchematic.h"
+#include "FGSchematicManager.h"
 
 class FFicsitInventurModule : public IModuleInterface
 {
@@ -57,9 +59,22 @@ class FFicsitInventurModule : public IModuleInterface
 		}
 		Have.KeySort(TLess<FString>());
 
+		// Progress: every bought schematic (milestones, MAM, alternates, starting recipes).
+		// Purchased schematics are replicated to clients; the overlay looks up what they unlock.
+		TArray<FString> Bought;
+		if (AFGSchematicManager* Schematics = AFGSchematicManager::Get(Pioneer->GetWorld()))
+		{
+			TArray<TSubclassOf<UFGSchematic>> Classes;
+			Schematics->GetPurchasedSchematicsOfTypes({ ESchematicType::EST_Custom, ESchematicType::EST_Tutorial, ESchematicType::EST_Milestone,
+				ESchematicType::EST_Alternate, ESchematicType::EST_Story, ESchematicType::EST_MAM, ESchematicType::EST_HardDrive }, Classes);
+			for (const TSubclassOf<UFGSchematic>& S : Classes) if (S) Bought.Add(TEXT("\"") + S->GetName() + TEXT("\""));
+		}
+		Bought.Sort();
+
 		const APlayerState* State = Pioneer->GetPlayerState();
-		FString Json = FString::Printf(TEXT("{\n  \"player\": \"%s\",\n  \"items\": {"),
-			*(State ? State->GetPlayerName() : FString()).ReplaceCharWithEscapedChar());
+		FString Json = FString::Printf(TEXT("{\n  \"player\": \"%s\",\n  \"slots\": %d,\n  \"schematics\": [%s],\n  \"items\": {"),
+			*(State ? State->GetPlayerName() : FString()).ReplaceCharWithEscapedChar(),
+			Pioneer->GetInventory() ? Pioneer->GetInventory()->GetSizeLinear() : 0, *FString::Join(Bought, TEXT(", ")));
 		int32 i = 0;
 		for (const TPair<FString, int32>& Entry : Have)
 		{
