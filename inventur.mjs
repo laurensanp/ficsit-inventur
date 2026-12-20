@@ -7,10 +7,11 @@ import https from 'node:https';
 import path from 'node:path';
 import { Parser } from '@etothepii/satisfactory-file-parser';
 
-export const VERSION = '0.9.0';
+export const VERSION = '0.9.1';
 const DIR = import.meta.dirname;
 const SETTINGS = path.join(DIR, 'settings.json');
 const LOG = path.join(DIR, 'ficsit-inventur.log');
+const MEMORY = path.join(DIR, 'remembered.json');   // every part you ever carried, and the most of it (up to a stack)
 // The client mod (mod/FicsitInventur) writes your inventory here
 export const MOD_FILE = path.join(process.env.LOCALAPPDATA ?? '', 'ficsit-inventur', 'inventory.json');
 const FREE_SLOTS = 6;   // kept free for what you pick up on the way
@@ -69,17 +70,20 @@ export function fitSlots(target, docs, free) {
 }
 
 // Fill the slots that are still free with full stacks, shared by weight (the most-used parts get the most).
+// One slot at a time to the part with the highest weight per stack it has (like seats in an election):
+// one slot more or less changes one part by one stack, nothing else jumps.
 export function fillSlots(target, docs, free, weight) {
   const stack = (c) => Number(docs[c]?.mCachedStackSize) || 100;
   const out = { ...target };
-  for (const c of Object.keys(weight)) out[c] = Math.ceil((out[c] ?? 0) / stack(c)) * stack(c) || stack(c);   // whole stacks
+  const stacks = {};
+  for (const c of Object.keys(weight)) { stacks[c] = Math.max(1, Math.ceil((out[c] ?? 0) / stack(c))); out[c] = stacks[c] * stack(c); }   // whole stacks
   let left = free - Object.keys(out).reduce((sum, c) => sum + Math.ceil(out[c] / stack(c)), 0);
-  const order = Object.keys(weight).sort((a, b) => weight[b] - weight[a]);
-  const total = order.reduce((sum, c) => sum + weight[c], 0);
-  if (left <= 0 || !total) return target;
-  const share = left;
-  for (const c of order) { const n = Math.floor(share * weight[c] / total); out[c] += n * stack(c); left -= n; }
-  for (const c of order) if (left-- > 0) out[c] += stack(c);
+  const parts = Object.keys(weight).filter((c) => weight[c] > 0);
+  if (left <= 0 || !parts.length) return target;
+  for (; left > 0; left--) {
+    const c = parts.reduce((best, x) => (weight[x] / (stacks[x] + 1) > weight[best] / (stacks[best] + 1) ? x : best));
+    stacks[c]++; out[c] += stack(c);
+  }
   return out;
 }
 
@@ -237,7 +241,8 @@ async function fetchInventories(cfg, file = cfg.source === 'mod' ? MOD_FILE : un
 
 // One pass: fetch the inventory, compare, return the text for the overlay/console
 // One pass: { text for status.txt, rows for the overlay: { kind: missing | surplus, cls, name, n } }
-export async function evaluate(cfg, file) {
+// memory: { class: most ever carried }, filled in here; --watch keeps it in remembered.json
+export async function evaluate(cfg, file, memory = {}) {
   const { inventories, asOf, schematics, slots } = await fetchInventories(cfg, file);
   const players = Object.keys(inventories);
   const me = players.length === 1 ? players[0] : players.find((p) => p.toLowerCase() === cfg.player.toLowerCase());
@@ -258,7 +263,9 @@ export async function evaluate(cfg, file) {
     // at most 2 stacks of anything; whatever else you carry counts as needed too: kept up to one stack, never asked for more
     for (const c of Object.keys(auto.target)) auto.target[c] = Math.max(Math.min(auto.target[c], MAX_STACKS * stack(c)), auto.min?.[c] ?? 0);
     const excluded = new Set((cfg.exclude ?? []).map(resolveX));
-    for (const c of Object.keys(have)) if (carriable(c) && !auto.target[c] && !excluded.has(c) && !FICSMAS.test(c)) auto.target[c] = Math.min(have[c], stack(c));
+    // remembered, so a part you put away shows as missing instead of dropping off the list
+    for (const c of Object.keys(have)) if (carriable(c)) memory[c] = Math.max(memory[c] ?? 0, Math.min(have[c], stack(c)));
+    for (const [c, n] of Object.entries(memory)) if (!auto.target[c] && !excluded.has(c) && !FICSMAS.test(c)) auto.target[c] = n;
   }
   if (auto && slots) {
     // your own entries come first; worn equipment takes no inventory slot; 6 slots stay free for pickups
@@ -340,6 +347,7 @@ async function icons(rows) {
 // Mod: whenever the inventory or the settings change (checked every 2 s). Server: every "minutes".
 async function watch() {
   log(`started (version ${VERSION})`);
+  const memory = fs.existsSync(MEMORY) ? JSON.parse(fs.readFileSync(MEMORY, 'utf8')) : {};
   let last = '', due = 0;
   for (;;) {
     const cfg = load();
@@ -348,7 +356,10 @@ async function watch() {
       last = stamp;
       due = Date.now() + Math.max(1, cfg.minutes) * 60_000;
       let result;
-      try { result = await evaluate(cfg); } catch (e) { result = { text: `Error: ${e.message}`, rows: [], title: `Error: ${e.message}` }; log(result.text); }
+      try {
+        result = await evaluate(cfg, undefined, memory);
+        fs.writeFileSync(MEMORY, JSON.stringify(memory, null, 2));
+      } catch (e) { result = { text: `Error: ${e.message}`, rows: [], title: `Error: ${e.message}` }; log(result.text); }
       await icons(result.rows);
       fs.writeFileSync(path.join(DIR, 'status.json'), JSON.stringify(result));
       fs.writeFileSync(path.join(DIR, 'status.txt'), result.text);
