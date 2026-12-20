@@ -7,7 +7,7 @@ import https from 'node:https';
 import path from 'node:path';
 import { Parser } from '@etothepii/satisfactory-file-parser';
 
-export const VERSION = '0.6.0';
+export const VERSION = '0.7.0';
 const DIR = import.meta.dirname;
 const SETTINGS = path.join(DIR, 'settings.json');
 const LOG = path.join(DIR, 'ficsit-inventur.log');
@@ -34,12 +34,14 @@ const DEFAULTS = {
 
 // Automatic target from what is unlocked (the mod lists the bought schematics, the game's docs say what they unlock).
 // "preset" picks what you are about to do; "target" in settings.json wins over all of them:
-//   build       building material: what at least 3 unlocked buildings need, more of what they use most (default)
+//   build       enough for every building in the build menu, and more of what many buildings use (default)
 //   milestones  the cost of the milestones still open in your current tier
 //   explore     fuel, ammo and healing you can make
 //   all         every part you can make, plus both of the above
 // Your own presets go in "presets": { "trains": { "Steel Beam": 500 } }, they are used as they are.
 export const PRESETS = ['build', 'milestones', 'explore', 'all'];
+// buildings there is only one of, standing from the start: not part of "enough for every building"
+const ONCE = /^Recipe_(SpaceElevator|TradingPost|HubTerminal|WorkBench)_C$/;
 const EXPLORE = /Biofuel|Rebar|Cartridge|Ammo|Nobelisk|Inhaler|Medicinal|Berry|Nut|Shroom/i;
 const classes = (text) => [...String(text ?? '').matchAll(/\.([\w-]+_C)\\?'"?(?:,Amount=(\d+))?/g)].map(([, c, n]) => [c, Number(n ?? 1)]);
 const roundUp = (n) => Math.ceil(n / 50) * 50;
@@ -67,25 +69,29 @@ export function autoTarget(docs, bought, preset = 'build') {
   const owned = new Set(bought);
   const recipes = new Set(bought.flatMap((s) => (docs[s]?.mUnlocks ?? []).flatMap((u) => classes(u.mRecipes).map(([c]) => c))));
   const isPart = (c) => docs[c]?.mForm === 'RF_SOLID' && /Descriptor(Biomass|NuclearFuel|PowerBoosterFuel)?$|AmmoType|Consumable/.test(docs[c].group) && !/Building|Vehicle|Equipment/.test(docs[c].group);
-  const craftable = new Set(), use = {}, uses = {};
+  const craftable = new Set(), use = {}, uses = {}, single = {};
   for (const r of recipes) {
     const recipe = docs[r];
     if (!recipe) continue;
     for (const [c] of classes(recipe.mProduct)) if (isPart(c)) craftable.add(c);   // ores and wood are never products
     // one-off buildings (Space Elevator, AWESOME Shop) count at most 50 each
-    if (/BuildGun/.test(recipe.mProducedIn)) for (const [c, n] of classes(recipe.mIngredients)) { use[c] = (use[c] ?? 0) + Math.min(n, 50); uses[c] = (uses[c] ?? 0) + 1; }
+    if (/BuildGun/.test(recipe.mProducedIn)) for (const [c, n] of classes(recipe.mIngredients)) { use[c] = (use[c] ?? 0) + Math.min(n, 50); uses[c] = (uses[c] ?? 0) + 1; if (!ONCE.test(r)) single[c] = Math.max(single[c] ?? 0, n); }
   }
   const want = {}, raise = (c, n) => { if (craftable.has(c)) want[c] = Math.max(want[c] ?? 0, n); };
   if (preset === 'all') for (const c of craftable) raise(c, 50);
-  // build: only real building material, used by at least 3 buildings (no FICSMAS decorations, no one-off parts)
+  // build: more of what many buildings use (at least 3), and always enough for any one building of the build menu (min)
   for (const [c, n] of Object.entries(use)) if (preset === 'all' || (preset === 'build' && uses[c] >= 3)) raise(c, Math.min(MAX, roundUp(n * 4)));
+  const min = {};
+  if (preset === 'all' || preset === 'build') {
+    for (const [c, n] of Object.entries(single)) if (isPart(c) && docs[c].group !== 'FGResourceDescriptor') { min[c] = n; want[c] = Math.max(want[c] ?? 0, n); }
+  }
   if (preset === 'explore') for (const c of craftable) if (EXPLORE.test(docs[c].mDisplayName ?? c)) raise(c, Number(docs[c].mCachedStackSize) || 100);
   const tier = Math.max(-1, ...bought.filter((s) => docs[s]?.mType === 'EST_Milestone').map((s) => Number(docs[s].mTechTier)));
   if (preset === 'all' || preset === 'milestones') for (const [s, d] of Object.entries(docs)) {
     if (d.mType !== 'EST_Milestone' || owned.has(s) || Number(d.mTechTier) > tier) continue;
     for (const [c, n] of classes(d.mCost)) if (isPart(c)) want[c] = (want[c] ?? 0) + n;   // all open milestones together
   }
-  return { tier, target: want };
+  return { tier, target: want, min };
 }
 const SLOTS = ['mInventory', 'mArmsEquipmentSlot', 'mBackEquipmentSlot', 'mLegsEquipmentSlot', 'mHeadEquipmentSlot', 'mBodyEquipmentSlot'];
 
@@ -228,7 +234,7 @@ export async function evaluate(cfg, file) {
   const carriable = (c) => !/Equipment|Building|Vehicle/.test(docs[c]?.group ?? 'Equipment');
   if (auto && !own) {
     // at most 2 stacks of anything; whatever else you carry counts as needed too: kept up to one stack, never asked for more
-    for (const c of Object.keys(auto.target)) auto.target[c] = Math.min(auto.target[c], MAX_STACKS * stack(c));
+    for (const c of Object.keys(auto.target)) auto.target[c] = Math.max(Math.min(auto.target[c], MAX_STACKS * stack(c)), auto.min?.[c] ?? 0);
     for (const c of Object.keys(have)) if (carriable(c) && !auto.target[c]) auto.target[c] = Math.min(have[c], stack(c));
   }
   if (auto && slots) {
@@ -241,6 +247,7 @@ export async function evaluate(cfg, file) {
       if (!/Equipment/.test(docs[c]?.group ?? '')) free -= Math.ceil(n / (Number(docs[c]?.mCachedStackSize) || 100));
     }
     auto.target = fitSlots(auto.target, docs, free);
+    for (const [c, n] of Object.entries(auto.min ?? {})) if (!resolve(c) || !(c in cfg.target)) auto.target[c] = Math.max(auto.target[c] ?? 0, n);   // never cut below one of each building
   }
   const target = { ...auto?.target, ...auto?.fixed, ...cfg.target };
   if (!Object.keys(target).length) {

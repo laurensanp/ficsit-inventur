@@ -18,7 +18,7 @@ Run it again for `[1] Update  [2] Settings  [3] Uninstall  [0] Cancel`.
 
 - The client mod `FicsitInventur` (folder [`mod`](mod)) runs in your game and writes your pioneer's inventory, equipment slots included, to `%LOCALAPPDATA%\ficsit-inventur\inventory.json` whenever it changes. The server does not need the mod, and you need no admin password.
 - The mod also writes which schematics your game has bought (milestones, MAM, alternates) and how many inventory slots you have. From the game's docs the overlay works out what to carry for what you are about to do. Pick the preset in the tray icon:
-  - `build` (default): what the build gun needs, more of what your unlocked buildings use most
+  - `build` (default): enough to build any one building of your build menu (Q) at any time, and more of what many buildings use. This minimum is never cut, not by the 2-stack limit and not by the free slots.
   - `milestones`: the cost of the milestones still open in your tier
   - `explore`: fuel, ammo and healing you can make
   - `all`: every part you can make, plus both of the above

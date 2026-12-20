@@ -59,7 +59,8 @@ test('automatic target: presets for building, milestones and everything', async 
   const bought = ['Schematic_Start_C', 'Schematic_1-1_C'];
   const { tier, target } = autoTarget(docs, bought);
   assert.equal(tier, 1);
-  assert.deepEqual(target, { Desc_Plate_C: 200 });   // build preset: (40 + 1 + 1) x 4, rounded up to 50; no ore, no wall, no bow (only one building needs it)
+  assert.deepEqual(target, { Desc_Plate_C: 200, Desc_Bow_C: 5 });   // build: (40 + 1 + 1) x 4, rounded up to 50; the bow only as much as its one building needs; no ore, no wall
+  assert.deepEqual(autoTarget(docs, bought).min, { Desc_Plate_C: 40, Desc_Bow_C: 5 });   // enough for any one building
   assert.deepEqual(autoTarget(docs, bought, 'milestones').target, { Desc_Plate_C: 300 });   // the open tier-1 milestone, not the tier-2 gear
   assert.deepEqual(autoTarget(docs, bought, 'all').target, { Desc_Plate_C: 500, Desc_Bow_C: 50 });
 
@@ -121,4 +122,16 @@ test('what you carry counts as needed, up to one stack; automatic amounts stop a
   assert.ok(!r.rows.some((x) => x.cls === 'Desc_Gunpowder_C'));   // 26 carried: fine, not asked for more
   assert.deepEqual(r.rows.find((x) => x.cls === 'Desc_Silica_C'), { kind: 'surplus', cls: 'Desc_Silica_C', name: 'Silica', n: 600 });   // one stack of 200 kept
   assert.ok(r.rows.filter((x) => x.kind === 'missing').every((x) => x.n <= 1000));   // concrete: 2 stacks of 500
+});
+
+test('build: the amount for one of every building survives the cut to the free slots', async () => {
+  const { evaluate } = await import('./inventur.mjs');
+  const os = await import('node:os');
+  const gameFolder = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Satisfactory';
+  if (!fs.existsSync(gameFolder)) return;   // needs the game's docs
+  const file = `${os.tmpdir()}/fi-test-min.json`;
+  fs.writeFileSync(file, JSON.stringify({ player: 'me', slots: 8, schematics: ['Schematic_StartingRecipes_C', 'Schematic_1-1_C', 'Schematic_1-2_C', 'Schematic_2-1_C', 'Schematic_3-1_C'], items: {} }));
+  const r = await evaluate({ gameFolder, language: 'en-US', player: '', auto: true, preset: 'build', target: {} }, file);
+  const rotor = r.rows.find((x) => x.cls === 'Desc_Rotor_C');
+  assert.ok(rotor && rotor.n >= 10, 'the coal generator needs 10 rotors, so at least 10 are asked for even with 2 free slots');
 });
