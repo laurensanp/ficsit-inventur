@@ -54,16 +54,15 @@ $bold   = [Drawing.FontStyle]::Bold
 $fonts  = @{
     head  = New-Object Drawing.Font('Segoe UI', 11.5, $bold)   # "Objective: Complete Phase 3"
     small = New-Object Drawing.Font('Segoe UI', 8.5, $bold)    # "Pod will return in: ..."
-    badge = New-Object Drawing.Font('Segoe UI', 9, $bold)      # the count on a tile
+    row   = New-Object Drawing.Font('Segoe UI', 10, $bold)
 }
 $white  = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(250, 250, 250))
 $orange = [Drawing.Color]::FromArgb(236, 142, 52)
 $colors = @{
-    missing = $white
+    missing = New-Object Drawing.SolidBrush $orange
     surplus = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(120, 195, 255))
 }
 $panel  = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(222, 46, 54, 68))   # the HUD's slate blue
-$badgeB = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(240, 58, 66, 80))
 $line   = New-Object Drawing.Pen $orange, 2
 $en     = [Globalization.CultureInfo]::GetCultureInfo('en-US')
 $script:images = @{}
@@ -77,22 +76,28 @@ function Get-Icon($cls) {
     $script:images[$cls]
 }
 # Drawn like the game's objective panel: slate blue blocks, an orange label and white text over an orange
-# line, light tiles with the icon and a dark count badge. Flat first, then curved like the HUD.
+# line; a list with a small light tile for the icon, the name, and the count (missing orange, too much blue).
+# Flat first, then curved like the HUD.
 function New-Panel($data) {
     $rows = @(if ($data) { $data.rows })
     if ($data -and $data.title -match 'as of ([^,]+), ([^,]+), tier (\d+)') { $time = $Matches[1]; $sub = (Get-Culture).TextInfo.ToTitleCase($Matches[2]) + ", Tier $($Matches[3])" }
     else { $time = ''; $sub = $(if ($data) { '' } else { 'loading ...' }) }
-    $w = 375; $tile = 60; $gap = 10; $perRow = 5; $side = ($w - $perRow * $tile - ($perRow - 1) * $gap) / 2
     $missing = @($rows | Where-Object kind -eq 'missing'); $surplus = @($rows | Where-Object kind -eq 'surplus')
-    $tilesH = { param($n) [Math]::Ceiling($n / $perRow) * ($tile + $gap) }
-    $h1 = 40 + (& $tilesH $missing.Count) + $(if ($data.more) { 18 } else { 0 }) + 4
-    $h2 = 26 + $(if ($surplus.Count) { 34 + (& $tilesH $surplus.Count) + $(if ($data.moreSurplus) { 18 } else { 0 }) } else { 0 }) + 2
+    $rowH = 26; $tile = 22; $pad = 12
+    $exact = [Drawing.StringFormat]::GenericTypographic
+    $num = { param($r) $(if ($r.kind -eq 'surplus') { '+' } else { '' }) + [string]::Format($en, '{0:N0}', [int]$r.n) }
+    $measure = [Drawing.Graphics]::FromImage((New-Object Drawing.Bitmap 1, 1))
+    $w = 240
+    foreach ($r in $rows) { $w = [Math]::Max($w, 2 * $pad + $tile + 10 + $measure.MeasureString("$($r.name): $(& $num $r)", $fonts.row, 999, $exact).Width + 8) }
+    foreach ($t in @("Missing: $sub", 'Too Much: Put Away')) { $w = [Math]::Max($w, $measure.MeasureString($t, $fonts.head, 999, $exact).Width + 2 * $pad + 10) }
+    $w = [int]$w; $measure.Dispose()
+    $h1 = 40 + $missing.Count * $rowH + $(if ($data.more) { 18 } else { 0 }) + 6
+    $h2 = 26 + $(if ($surplus.Count) { 34 + $surplus.Count * $rowH + $(if ($data.moreSurplus) { 18 } else { 0 }) } else { 0 }) + 4
     $h = [int]($h1 + 3 + $h2)
     $flat = New-Object Drawing.Bitmap $w, $h, ([Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [Drawing.Graphics]::FromImage($flat)
     $g.TextRenderingHint = 'AntiAliasGridFit'; $g.SmoothingMode = 'AntiAlias'; $g.InterpolationMode = 'HighQualityBicubic'
     $g.Clear([Drawing.Color]::Transparent)
-    $exact = [Drawing.StringFormat]::GenericTypographic
     $center = { param($text, $font, $brush, $y) $g.DrawString($text, $font, $brush, ($w - $g.MeasureString($text, $font, 999, $exact).Width) / 2, $y, $exact) }
     # "Label: text" centred, label orange, text white, the orange line under it
     $header = { param($label, $text, $y)
@@ -103,33 +108,30 @@ function New-Panel($data) {
         $g.DrawLine($line, 8, $y + 24, $w - 8, $y + 24)
     }
     $tiles = { param($list, $y)
-        $i = 0
         foreach ($r in $list) {
-            $tx = $side + ($i % $perRow) * ($tile + $gap); $ty = $y + [Math]::Floor($i / $perRow) * ($tile + $gap)
-            $rect = New-Object Drawing.Rectangle([int]$tx, [int]$ty, $tile, $tile)
+            $rect = New-Object Drawing.Rectangle($pad, [int]$y, $tile, $tile)
             $grad = New-Object Drawing.Drawing2D.LinearGradientBrush($rect, [Drawing.Color]::FromArgb(226, 229, 233), [Drawing.Color]::FromArgb(176, 182, 189), 90)
             $g.FillRectangle($grad, $rect); $grad.Dispose()
             $img = Get-Icon $r.cls
-            if ($img) { $g.DrawImage($img, [int]$tx + 6, [int]$ty + 3, 48, 48) }
-            $num = $(if ($r.kind -eq 'surplus') { '+' } else { '' }) + [string]::Format($en, '{0:N0}', [int]$r.n)
-            $bw = $g.MeasureString($num, $fonts.badge, 999, $exact).Width + 8
-            $g.FillRectangle($badgeB, [float]($tx + $tile - $bw), [float]($ty + $tile - 17), [float]$bw, [float]19)
-            $g.DrawString($num, $fonts.badge, $colors[[string]$r.kind], [float]($tx + $tile - $bw + 4), [float]($ty + $tile - 16), $exact)
-            $i++
+            if ($img) { $g.DrawImage($img, $pad + 1, [int]$y + 1, $tile - 2, $tile - 2) }
+            $x = $pad + $tile + 10
+            $g.DrawString("$($r.name):", $fonts.row, $white, $x, $y + 3, $exact)
+            $g.DrawString((& $num $r), $fonts.row, $colors[[string]$r.kind], $x + $g.MeasureString("$($r.name):", $fonts.row, 999, $exact).Width + 5, $y + 3, $exact)
+            $y += $rowH
         }
     }
     # block 1: what is missing
     $g.FillRectangle($panel, 0, 0, $w, $h1)
     & $header 'Missing:' $sub 6
-    & $tiles $missing 40
-    if ($data.more) { & $center "... and $($data.more) more" $fonts.small $white ($h1 - 20) }
+    & $tiles $missing 38
+    if ($data.more) { & $center "... and $($data.more) more" $fonts.small $white ($h1 - 22) }
     # block 2, after a thin gap: as of, and what is too much
     $y2 = $h1 + 3
     $g.FillRectangle($panel, 0, $y2, $w, $h2)
     & $center $(if ($time) { "As of: $time" } else { $sub }) $fonts.small $white ($y2 + 6)
     if ($surplus.Count) {
         & $header 'Too Much:' 'Put Away' ($y2 + 24)
-        & $tiles $surplus ($y2 + 58)
+        & $tiles $surplus ($y2 + 56)
         if ($data.moreSurplus) { & $center "... and $($data.moreSurplus) more" $fonts.small $colors.surplus ($y2 + $h2 - 20) }
     }
     $g.Dispose()
