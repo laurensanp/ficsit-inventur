@@ -7,7 +7,7 @@ import https from 'node:https';
 import path from 'node:path';
 import { Parser } from '@etothepii/satisfactory-file-parser';
 
-export const VERSION = '0.5.0';
+export const VERSION = '0.5.1';
 const DIR = import.meta.dirname;
 const SETTINGS = path.join(DIR, 'settings.json');
 const LOG = path.join(DIR, 'ficsit-inventur.log');
@@ -247,7 +247,7 @@ export async function evaluate(cfg, file) {
     return { text: `No target list yet. This is what you carry now, as a template for "target":\n${JSON.stringify(template, null, 2)}`, rows: [] };
   }
   const { missing, unknown, classes: wanted } = compare(have, target, names);
-  const SHOWN = 12, SURPLUS = 6;   // the overlay stays small: most-needed first
+  const SHOWN = 12, SURPLUS = 10;   // the overlay stays small: most-needed first
   if (auto) missing.sort((a, b) => b[2] - a[2] || (b[2] - b[1]) - (a[2] - a[1]));
   const more = missing.length - SHOWN;
   if (more > 0) missing.length = SHOWN;
@@ -256,8 +256,9 @@ export async function evaluate(cfg, file) {
     .filter(([c]) => carriable(c))
     .map(([c, n]) => [names[c] ?? c, n - (wanted[c] ?? 0), c])
     .filter(([, n]) => n > 0)
-    .sort((a, b) => b[1] / stack(b[2]) - a[1] / stack(a[2]))
-    .slice(0, SURPLUS);
+    .sort((a, b) => b[1] / stack(b[2]) - a[1] / stack(a[2]));
+  const moreSurplus = Math.max(0, surplus.length - SURPLUS);   // said, so nothing drops off the list without a word
+  surplus.length = Math.min(surplus.length, SURPLUS);
   const width = Math.max(0, ...missing.map(([n]) => n.length), ...surplus.map(([n]) => n.length));
   const title = (missing.length ? `Missing (as of ${asOf}` : `All there (as of ${asOf}`) + (auto ? `, ${cfg.preset}${auto.tier >= 0 ? `, tier ${auto.tier}` : ''})` : ')');
   const text = [
@@ -266,12 +267,13 @@ export async function evaluate(cfg, file) {
     ...(more > 0 ? [`... and ${more} more`] : []),
     ...unknown.map((u) => `? "${u}" unknown`),
     ...(surplus.length ? ['Too much:', ...surplus.map(([name, n]) => `${name.padEnd(width)} ${String(n).padStart(5)}`)] : []),
+    ...(moreSurplus ? [`... and ${moreSurplus} more`] : []),
   ].join('\n');
   const rows = [
     ...missing.map(([name, count, want, cls]) => ({ kind: 'missing', cls, name, n: want - count })),
     ...surplus.map(([name, n, cls]) => ({ kind: 'surplus', cls, name, n })),
   ];
-  return { text, rows, title, more: Math.max(0, more) };
+  return { text, rows, title, more: Math.max(0, more), moreSurplus };
 }
 
 export const check = async (cfg, file) => (await evaluate(cfg, file)).text;

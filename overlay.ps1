@@ -57,7 +57,7 @@ function Show-Status {
     $numW = $measure.MeasureString('+00000 ', $font).Width
     $w = [int][Math]::Max($measure.MeasureString($title, $small).Width + 2 * $pad, 3 * $pad + $icon + $nameW + $numW)
     $measure.Dispose()
-    $h = [int](2 * $pad + 22 + $rows.Count * $rowH + $(if ($data.more) { $rowH } else { 0 }))
+    $h = [int](2 * $pad + 22 + $rows.Count * $rowH + $(if ($data.more) { $rowH } else { 0 }) + $(if ($data.moreSurplus) { $rowH } else { 0 }))
     $bmp = New-Object Drawing.Bitmap $w, $h
     $g = [Drawing.Graphics]::FromImage($bmp)
     $g.TextRenderingHint = 'ClearTypeGridFit'; $g.InterpolationMode = 'HighQualityBicubic'; $g.Clear([Drawing.Color]::Black)
@@ -65,7 +65,10 @@ function Show-Status {
     $y = $pad + 16
     $prev = 'missing'
     foreach ($r in $rows) {
-        if ($r.kind -ne $prev) { $y += 6; $prev = $r.kind }   # gap between missing and too much
+        if ($r.kind -ne $prev) {   # end of the missing part: its "... more", then a gap
+            if ($data.more) { $g.DrawString("... and $($data.more) more", $small, $colors.title, $pad + $icon + $pad, $y + 2); $y += $rowH; $data.more = 0 }
+            $y += 6; $prev = $r.kind
+        }
         $img = Get-Icon $r.cls
         if ($img) { $g.DrawImage($img, $pad, $y + 1, $icon, $icon) }
         $brush = $colors[[string]$r.kind]
@@ -74,7 +77,8 @@ function Show-Status {
         $g.DrawString($num.PadLeft(6), $font, $brush, $pad + $icon + $pad + $nameW, $y + 2)   # right-aligned in a fixed font
         $y += $rowH
     }
-    if ($data.more) { $g.DrawString("... and $($data.more) more", $small, $colors.title, $pad + $icon + $pad, $y + 2) }
+    if ($data.more) { $g.DrawString("... and $($data.more) more", $small, $colors.title, $pad + $icon + $pad, $y + 2); $y += $rowH }
+    if ($data.moreSurplus) { $g.DrawString("... and $($data.moreSurplus) more", $small, $colors.surplus, $pad + $icon + $pad, $y + 2) }
     $g.Dispose()
     $old = $f.BackgroundImage
     $f.ClientSize = New-Object Drawing.Size($w, $h)
