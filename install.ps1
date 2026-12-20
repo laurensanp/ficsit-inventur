@@ -56,7 +56,7 @@ function Set-Target {
     Write-Host ''
     Write-Host 'Now enter under "target" what you always want to carry, e.g. "Steel Beam": 200.' -ForegroundColor Green
     Write-Host 'Names as shown in the game. The list above is your current inventory, as a template.'
-    Start-Process notepad $Cfg -Wait
+    Start-Process notepad $Cfg   # no -Wait: the overlay reloads settings.json on its own
 }
 
 if (Test-Path (Join-Path $Dir 'inventur.mjs')) {
@@ -75,8 +75,8 @@ if (Test-Path (Join-Path $Dir 'inventur.mjs')) {
     }
 } else {
     Install-App
-    Set-Target
     Start-App
+    Set-Target
     Write-Host ''
     Write-Host 'Done. The overlay now starts with Windows and shows at the top right whenever Satisfactory is in front.' -ForegroundColor Green
     Write-Host 'Satisfactory must run in "Borderless Window" mode, otherwise the overlay stays hidden.'
