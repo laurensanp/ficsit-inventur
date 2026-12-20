@@ -55,7 +55,7 @@ $t.Add_Tick({
     $f.Opacity = if ($game) { 0.75 } else { 0 }   # Opacity instead of Hide/Show: never steals focus from the game
     if ($game) {
         $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-        $f.Location = New-Object Drawing.Point(($screen.Right - $f.Width - 20), 80)
+        $f.Location = New-Object Drawing.Point(($screen.Right - $f.Width - 20), 160)   # below the objective panel
         [void][Win]::SetWindowPos($f.Handle, [IntPtr](-1), 0, 0, 0, 0, 0x13)   # back on top, without focus
     }
 })
