@@ -10,6 +10,7 @@ public static class Win {
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
   [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hgt, uint f);
+  [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
 }
 '@
 $Dir    = $PSScriptRoot
@@ -117,11 +118,24 @@ $menu.Add_Opening({
 [void]$menu.Items.Add('...')   # an empty menu would not open
 $tray.ContextMenuStrip = $menu
 
+# Show/hide key, "toggleKey" in settings.json: a key name like Insert, F8 or Home (default Insert).
+# Read only while the game is in front and never taken from the game, so the game still gets the key too.
+function Get-ToggleKey {
+    $name = try { (Get-Content $Cfg -Raw -Encoding UTF8 | ConvertFrom-Json).toggleKey } catch { $null }
+    $key = try { [Enum]::Parse([Windows.Forms.Keys], [string]$name, $true) } catch { [Windows.Forms.Keys]::Insert }   # any case; unknown name: Insert
+    if (-not $name) { $key = [Windows.Forms.Keys]::Insert }
+    [int]$key
+}
+$script:toggle = Get-ToggleKey; $script:cfgTime = $null
+$script:shown = $true; $script:keyDown = $false
+
 # Status file and checker: once a second is enough
 $t = New-Object Windows.Forms.Timer
 $t.Interval = 1000
 $t.Add_Tick({
     if ($script:node.HasExited) { $script:node = Start-Check }
+    $c = (Get-Item $Cfg -ErrorAction SilentlyContinue).LastWriteTime
+    if ($c -ne $script:cfgTime) { $script:cfgTime = $c; $script:toggle = Get-ToggleKey }
     if (Test-Path $Json) {
         $new = (Get-Item $Json).LastWriteTime
         if ($new -ne $script:last) { $script:last = $new; Show-Status }
@@ -141,9 +155,16 @@ $v.Add_Tick({
         $processId = 0
         [void][Win]::GetWindowThreadProcessId($h, [ref]$processId)
         $script:game = (Get-Process -Id $processId -ErrorAction SilentlyContinue).ProcessName -like 'FactoryGame*'
-        $f.Opacity = if ($script:game) { 0.75 } else { 0 }   # Opacity instead of Hide/Show: never steals focus from the game
+        $script:keyDown = $true   # a key still held from before the switch does not count
     }
     if ($script:game) {
+        $down = ([Win]::GetAsyncKeyState($script:toggle) -band 0x8000) -ne 0
+        if ($down -and -not $script:keyDown) { $script:shown = -not $script:shown }
+        $script:keyDown = $down
+    }
+    $o = if ($script:game -and $script:shown) { 0.75 } else { 0 }   # Opacity instead of Hide/Show: never steals focus from the game
+    if ([Math]::Abs($f.Opacity - $o) -gt 0.01) { $f.Opacity = $o }   # Opacity is stored in 1/255 steps
+    if ($script:game -and $script:shown) {
         $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
         $x = $screen.Right - $f.Width - 20; $y = $screen.Top + [int](($screen.Height - $f.Height) / 2)   # right edge, middle of the screen
         if ($f.Left -ne $x -or $f.Top -ne $y) { $f.Location = New-Object Drawing.Point($x, $y) }
