@@ -1,6 +1,6 @@
 # ficsit-inventur
 
-Overlay for Satisfactory: shows at the top right of the game what your inventory is missing from your target list.
+Overlay for Satisfactory: shows at the right edge of the game what your inventory is missing (orange) and what you carry too much of (blue), each with its icon.
 You set once what you always want to carry (say 200 Steel Beams, 500 Concrete), and the overlay tells you what you are short of right now.
 
 ## Install, update, settings, uninstall
@@ -23,8 +23,8 @@ Run it again for `[1] Update  [2] Settings  [3] Uninstall  [0] Cancel`.
   - `explore`: fuel, ammo and healing you can make
   - `all`: every part you can make, plus both of the above
   - your own presets from `presets` in the settings
-- The amounts are cut to fit your inventory (3 slots stay free), and grow when you unlock more slots. Your own `target` entries come on top, in every preset.
-- The overlay picks up the change within 2 seconds and shows what is missing, most-needed first (at most 15 lines).
+- The amounts are cut to fit your inventory (6 slots stay free), and grow when you unlock more slots. Your own `target` entries come on top, in every preset.
+- The overlay picks up the change within 2 seconds and shows what is missing, most-needed first (at most 12 lines), then the parts that take the most slots beyond your target (at most 6). The icons come from the Satisfactory wiki and are kept in the `icons` folder.
 - Item names come from the docs the game ships (`CommunityResources\Docs\en-US.json`), so they match the game. Playing in another language: set `language`, for example `de`.
 - The overlay shows only while Satisfactory is in front (checked every 50 ms), and clicks pass through it. Presets, Settings and Quit are in its tray icon.
 - The mod needs the Satisfactory Mod Loader (SML) in your game. To build it, see [mod/BUILD.md](mod/BUILD.md).

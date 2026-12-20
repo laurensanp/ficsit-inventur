@@ -7,12 +7,13 @@ import https from 'node:https';
 import path from 'node:path';
 import { Parser } from '@etothepii/satisfactory-file-parser';
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0';
 const DIR = import.meta.dirname;
 const SETTINGS = path.join(DIR, 'settings.json');
 const LOG = path.join(DIR, 'ficsit-inventur.log');
 // The client mod (mod/FicsitInventur) writes your inventory here
 export const MOD_FILE = path.join(process.env.LOCALAPPDATA ?? '', 'ficsit-inventur', 'inventory.json');
+const FREE_SLOTS = 6;   // kept free for what you pick up on the way
 const DEFAULTS = {
   source: 'mod',
   server: 'my-server.example:7777',
@@ -173,10 +174,12 @@ export const itemNames = (docs) => Object.fromEntries(Object.entries(docs).filte
 // target: { name or class: amount } -> { missing: [[name, have, want]], unknown: [name] }
 // Display name or class -> class. Recipes and sink entries share the item's name: the first class wins, unless you own another one
 function resolver(have, names) {
+  // an item beats a recipe, schematic or sink entry of the same name; among items, the one you own
+  const rank = (c) => (/^(Recipe|Schematic|ResourceSink|Research)/.test(c) ? 2 : 0) + (have[c] === undefined ? 1 : 0);
   const byName = {};
   for (const [cls, n] of Object.entries(names)) {
     const key = n.toLowerCase();
-    if (!byName[key] || (have[cls] !== undefined && have[byName[key]] === undefined)) byName[key] = cls;
+    if (!byName[key] || rank(cls) < rank(byName[key])) byName[key] = cls;
   }
   return (entry) => byName[entry.toLowerCase()] ?? (names[entry] || have[entry] !== undefined ? entry : null);
 }
@@ -188,9 +191,9 @@ export function compare(have, target, names) {
     const cls = resolve(entry);
     if (!cls) { unknown.push(entry); continue; }
     const count = have[cls] ?? 0;
-    if (count < want) missing.push([names[cls] ?? entry, count, want]);
+    if (count < want) missing.push([names[cls] ?? entry, count, want, cls]);
   }
-  return { missing, unknown };
+  return { missing, unknown, classes: Object.fromEntries(Object.keys(target).map((e) => [resolve(e), target[e]]).filter(([c]) => c)) };
 }
 
 // Where the inventory comes from: the mod's .json, a local .sav or the server's save
@@ -206,11 +209,12 @@ async function fetchInventories(cfg, file = cfg.source === 'mod' ? MOD_FILE : un
 }
 
 // One pass: fetch the inventory, compare, return the text for the overlay/console
-export async function check(cfg, file) {
+// One pass: { text for status.txt, rows for the overlay: { kind: missing | surplus, cls, name, n } }
+export async function evaluate(cfg, file) {
   const { inventories, asOf, schematics, slots } = await fetchInventories(cfg, file);
   const players = Object.keys(inventories);
   const me = players.length === 1 ? players[0] : players.find((p) => p.toLowerCase() === cfg.player.toLowerCase());
-  if (!me) return `Which player are you? Set "player" in settings.json:\n  ${players.join('\n  ')}`;
+  if (!me) return { text: `Which player are you? Set "player" in settings.json:\n  ${players.join('\n  ')}`, rows: [] };
 
   const docs = gameDocs(cfg.gameFolder, cfg.language);
   const names = itemNames(docs);
@@ -219,9 +223,9 @@ export async function check(cfg, file) {
   const auto = own ? { tier: -1, target: {}, fixed: own }
     : cfg.auto && schematics?.length ? autoTarget(docs, schematics, PRESETS.includes(cfg.preset) ? cfg.preset : 'build') : null;   // schematics only come from the mod
   if (auto && slots) {
-    // your own entries come first; worn equipment takes no inventory slot; 3 slots stay free for pickups
+    // your own entries come first; worn equipment takes no inventory slot; 6 slots stay free for pickups
     const resolve = resolver(have, names);
-    let free = slots - 3;
+    let free = slots - FREE_SLOTS;
     for (const [entry, n] of Object.entries(cfg.target)) {
       const c = resolve(entry);
       if (c) delete auto.target[c];
@@ -232,21 +236,38 @@ export async function check(cfg, file) {
   const target = { ...auto?.target, ...auto?.fixed, ...cfg.target };
   if (!Object.keys(target).length) {
     const template = Object.fromEntries(Object.entries(have).sort((a, b) => b[1] - a[1]).map(([cls, n]) => [names[cls] ?? cls, n]));
-    return `No target list yet. This is what you carry now, as a template for "target":\n${JSON.stringify(template, null, 2)}`;
+    return { text: `No target list yet. This is what you carry now, as a template for "target":\n${JSON.stringify(template, null, 2)}`, rows: [] };
   }
-  const { missing, unknown } = compare(have, target, names);
-  const SHOWN = 15;   // the overlay stays small: most-needed first
+  const { missing, unknown, classes: wanted } = compare(have, target, names);
+  const SHOWN = 12, SURPLUS = 6;   // the overlay stays small: most-needed first
   if (auto) missing.sort((a, b) => b[2] - a[2] || (b[2] - b[1]) - (a[2] - a[1]));
   const more = missing.length - SHOWN;
   if (more > 0) missing.length = SHOWN;
-  const width = Math.max(0, ...missing.map(([n]) => n.length));
-  return [
-    (missing.length ? `Missing (as of ${asOf}` : `All there (as of ${asOf}`) + (auto ? `, ${cfg.preset}${auto.tier >= 0 ? `, tier ${auto.tier}` : ''})` : ')') + (missing.length ? ':' : ''),
+  // too much: parts you carry beyond the target, the ones that take the most slots first
+  const stack = (c) => Number(docs[c]?.mCachedStackSize) || 100;
+  const surplus = Object.entries(have)
+    .filter(([c]) => !/Equipment|Building|Vehicle/.test(docs[c]?.group ?? 'Equipment'))
+    .map(([c, n]) => [names[c] ?? c, n - (wanted[c] ?? 0), c])
+    .filter(([, n]) => n > 0)
+    .sort((a, b) => b[1] / stack(b[2]) - a[1] / stack(a[2]))
+    .slice(0, SURPLUS);
+  const width = Math.max(0, ...missing.map(([n]) => n.length), ...surplus.map(([n]) => n.length));
+  const title = (missing.length ? `Missing (as of ${asOf}` : `All there (as of ${asOf}`) + (auto ? `, ${cfg.preset}${auto.tier >= 0 ? `, tier ${auto.tier}` : ''})` : ')');
+  const text = [
+    title + (missing.length ? ':' : ''),
     ...missing.map(([name, count, want]) => `${name.padEnd(width)} ${String(want - count).padStart(5)}`),
     ...(more > 0 ? [`... and ${more} more`] : []),
     ...unknown.map((u) => `? "${u}" unknown`),
+    ...(surplus.length ? ['Too much:', ...surplus.map(([name, n]) => `${name.padEnd(width)} ${String(n).padStart(5)}`)] : []),
   ].join('\n');
+  const rows = [
+    ...missing.map(([name, count, want, cls]) => ({ kind: 'missing', cls, name, n: want - count })),
+    ...surplus.map(([name, n, cls]) => ({ kind: 'surplus', cls, name, n })),
+  ];
+  return { text, rows, title, more: Math.max(0, more) };
 }
+
+export const check = async (cfg, file) => (await evaluate(cfg, file)).text;
 
 function load() {
   if (!fs.existsSync(SETTINGS)) save(DEFAULTS);
@@ -255,7 +276,26 @@ function load() {
 
 const mtime = (f) => fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0;
 
-// --watch: check again and write status.txt for the overlay.
+// Item icons for the overlay, 32 px from the Satisfactory wiki, kept in icons/<class>.png.
+// One try per item and run: an item without a wiki picture just shows without icon.
+const ICONS = path.join(DIR, 'icons');
+const tried = new Set();
+async function icons(rows) {
+  fs.mkdirSync(ICONS, { recursive: true });
+  for (const { cls, name } of rows) {
+    const file = path.join(ICONS, `${cls}.png`);
+    if (tried.has(cls) || fs.existsSync(file)) continue;
+    tried.add(cls);
+    try {
+      const res = await fetch(`https://satisfactory.wiki.gg/wiki/Special:FilePath/${encodeURIComponent(name.replaceAll(' ', '_'))}.png?width=32`,
+        { headers: { 'User-Agent': 'ficsit-inventur' }, signal: AbortSignal.timeout(10_000) });
+      if (res.ok && res.headers.get('content-type') === 'image/png') fs.writeFileSync(file, Buffer.from(await res.arrayBuffer()));
+      else log(`no icon for ${name} (${res.status})`);
+    } catch (e) { log(`no icon for ${name}: ${e.message}`); }
+  }
+}
+
+// --watch: check again and write status.txt and status.json for the overlay.
 // Mod: whenever the inventory or the settings change (checked every 2 s). Server: every "minutes".
 async function watch() {
   log(`started (version ${VERSION})`);
@@ -266,9 +306,11 @@ async function watch() {
     if (cfg.source === 'mod' ? stamp !== last : Date.now() >= due) {
       last = stamp;
       due = Date.now() + Math.max(1, cfg.minutes) * 60_000;
-      let text;
-      try { text = await check(cfg); } catch (e) { text = `Error: ${e.message}`; log(text); }
-      fs.writeFileSync(path.join(DIR, 'status.txt'), text);
+      let result;
+      try { result = await evaluate(cfg); } catch (e) { result = { text: `Error: ${e.message}`, rows: [], title: `Error: ${e.message}` }; log(result.text); }
+      await icons(result.rows);
+      fs.writeFileSync(path.join(DIR, 'status.json'), JSON.stringify(result));
+      fs.writeFileSync(path.join(DIR, 'status.txt'), result.text);
     }
     await new Promise((r) => setTimeout(r, 2000));
   }

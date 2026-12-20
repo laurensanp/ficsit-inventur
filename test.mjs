@@ -7,18 +7,18 @@ const names = { Desc_SteelBeam_C: 'Steel Beam', Desc_Cement_C: 'Concrete' };
 
 test('reports only what is below target, by display name', () => {
   const r = compare({ Desc_SteelBeam_C: 50, Desc_Cement_C: 900 }, { 'steel beam': 200, Concrete: 500 }, names);
-  assert.deepEqual(r.missing, [['Steel Beam', 50, 200]]);
+  assert.deepEqual(r.missing, [['Steel Beam', 50, 200, 'Desc_SteelBeam_C']]);
 });
 
 test('class names work too, unknown entries are reported, not swallowed', () => {
   const r = compare({}, { Desc_Cement_C: 10, Nonsense: 1 }, names);
-  assert.deepEqual(r.missing, [['Concrete', 0, 10]]);
+  assert.deepEqual(r.missing, [['Concrete', 0, 10, 'Desc_Cement_C']]);
   assert.deepEqual(r.unknown, ['Nonsense']);
 });
 
 test('a recipe with the same name does not hide the item', () => {
   const r = compare({ Desc_Rotor_C: 42 }, { Rotor: 100 }, { Desc_Rotor_C: 'Rotor', Recipe_Rotor_C: 'Rotor', ResourceSink_Rotor_C: 'Rotor' });
-  assert.deepEqual(r.missing, [['Rotor', 42, 100]]);
+  assert.deepEqual(r.missing, [['Rotor', 42, 100, 'Desc_Rotor_C']]);
 });
 
 // Optional, against a real save: SAVE=path\to\file.sav npm test
@@ -88,4 +88,23 @@ test('an own preset from settings is used as it is', async () => {
   const text = await check({ gameFolder: '', player: '', auto: true, preset: 'trains', presets: { trains: { Desc_SteelBeam_C: 500 } }, target: {} }, file);
   assert.match(text, /trains/);
   assert.match(text, /Desc_SteelBeam_C\s+495/);
+});
+
+test('an item you do not carry still beats a recipe of the same name', () => {
+  const r = compare({}, { 'Xeno-Basher': 1 }, { Recipe_XenoBasher_C: 'Xeno-Basher', BP_EquipmentDescriptorStunSpear_C: 'Xeno-Basher' });
+  assert.deepEqual(r.missing, [['Xeno-Basher', 0, 1, 'BP_EquipmentDescriptorStunSpear_C']]);
+});
+
+test('too much: parts beyond the target come as surplus rows', async () => {
+  const { evaluate } = await import('./inventur.mjs');
+  const os = await import('node:os');
+  const file = `${os.tmpdir()}/fi-test-surplus.json`;
+  fs.writeFileSync(file, JSON.stringify({ player: 'me', items: { Desc_SteelPlate_C: 50, Desc_Cement_C: 900 } }));
+  const r = await evaluate({ gameFolder: 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Satisfactory', language: 'en-US', player: '', target: { 'Steel Beam': 200, Concrete: 500 } }, file);
+  if (!r.rows.length) return;   // no game installed here: no docs, nothing to classify
+  assert.deepEqual(r.rows, [
+    { kind: 'missing', cls: 'Desc_SteelPlate_C', name: 'Steel Beam', n: 150 },
+    { kind: 'surplus', cls: 'Desc_Cement_C', name: 'Concrete', n: 400 },
+  ]);
+  assert.match(r.text, /Too much:\nConcrete\s+400/);
 });

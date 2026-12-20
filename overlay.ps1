@@ -25,12 +25,65 @@ $script:last = $null
 $f = New-Object Windows.Forms.Form
 $f.FormBorderStyle = 'None'; $f.ShowInTaskbar = $false; $f.TopMost = $true
 $f.BackColor = 'Black'; $f.Opacity = 0; $f.StartPosition = 'Manual'
-$f.AutoSize = $true; $f.AutoSizeMode = 'GrowAndShrink'
-$l = New-Object Windows.Forms.Label
-$l.AutoSize = $true; $l.ForeColor = [Drawing.Color]::FromArgb(250, 149, 73); $l.Padding = 8
-$l.Font = New-Object Drawing.Font('Consolas', 11)
-$l.Text = 'Ficsit-Inventur: loading inventory ...'
-$f.Controls.Add($l)
+$f.BackgroundImageLayout = 'None'
+
+# Drawn as one picture: an icon and a line per item, missing in orange, too much in blue
+$Json   = Join-Path $Dir 'status.json'
+$Icons  = Join-Path $Dir 'icons'
+$font   = New-Object Drawing.Font('Consolas', 9)
+$small  = New-Object Drawing.Font('Consolas', 8)
+$colors = @{
+    missing = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(250, 149, 73))
+    surplus = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(110, 190, 255))
+    title   = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(190, 190, 190))
+}
+$script:images = @{}
+function Get-Icon($cls) {
+    if (-not $script:images.ContainsKey($cls)) {
+        $file = Join-Path $Icons "$cls.png"
+        if (-not (Test-Path $file)) { return $null }   # not downloaded yet: try again next time
+        # from bytes, so the file is not locked
+        $script:images[$cls] = [Drawing.Image]::FromStream((New-Object IO.MemoryStream (, [IO.File]::ReadAllBytes($file))))
+    }
+    $script:images[$cls]
+}
+function Show-Status {
+    $data = if (Test-Path $Json) { Get-Content $Json -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+    $title = if ($data) { $data.title } else { 'Ficsit-Inventur: loading inventory ...' }
+    $rows = @(if ($data) { $data.rows })
+    $measure = [Drawing.Graphics]::FromImage((New-Object Drawing.Bitmap 1, 1))
+    $rowH = 18; $pad = 6; $icon = 16
+    $nameW = 0; foreach ($r in $rows) { $nameW = [Math]::Max($nameW, $measure.MeasureString($r.name, $font).Width) }
+    $numW = $measure.MeasureString('+00000 ', $font).Width
+    $w = [int][Math]::Max($measure.MeasureString($title, $small).Width + 2 * $pad, 3 * $pad + $icon + $nameW + $numW)
+    $measure.Dispose()
+    $h = [int](2 * $pad + 22 + $rows.Count * $rowH + $(if ($data.more) { $rowH } else { 0 }))
+    $bmp = New-Object Drawing.Bitmap $w, $h
+    $g = [Drawing.Graphics]::FromImage($bmp)
+    $g.TextRenderingHint = 'ClearTypeGridFit'; $g.InterpolationMode = 'HighQualityBicubic'; $g.Clear([Drawing.Color]::Black)
+    $g.DrawString($title, $small, $colors.title, $pad, $pad)
+    $y = $pad + 16
+    $prev = 'missing'
+    foreach ($r in $rows) {
+        if ($r.kind -ne $prev) { $y += 6; $prev = $r.kind }   # gap between missing and too much
+        $img = Get-Icon $r.cls
+        if ($img) { $g.DrawImage($img, $pad, $y + 1, $icon, $icon) }
+        $brush = $colors[[string]$r.kind]
+        $g.DrawString($r.name, $font, $brush, $pad + $icon + $pad, $y + 2)
+        $num = $(if ($r.kind -eq 'surplus') { '+' } else { '' }) + $r.n
+        $g.DrawString($num.PadLeft(6), $font, $brush, $pad + $icon + $pad + $nameW, $y + 2)   # right-aligned in a fixed font
+        $y += $rowH
+    }
+    if ($data.more) { $g.DrawString("... and $($data.more) more", $small, $colors.title, $pad + $icon + $pad, $y + 2) }
+    $g.Dispose()
+    $old = $f.BackgroundImage
+    $f.ClientSize = New-Object Drawing.Size($w, $h)
+    $f.BackgroundImage = $bmp
+    if ($old) { $old.Dispose() }
+    $script:placed = $false
+}
+Show-Status
+
 # Clicks pass through the window (WS_EX_TRANSPARENT), not in Alt+Tab (WS_EX_TOOLWINDOW)
 $f.Add_Shown({ [void][Win]::SetWindowLong($f.Handle, -20, ([Win]::GetWindowLong($f.Handle, -20) -bor 0x800A0)) })
 
@@ -65,9 +118,9 @@ $t = New-Object Windows.Forms.Timer
 $t.Interval = 1000
 $t.Add_Tick({
     if ($script:node.HasExited) { $script:node = Start-Check }
-    if (Test-Path $Status) {
-        $new = (Get-Item $Status).LastWriteTime
-        if ($new -ne $script:last) { $script:last = $new; $l.Text = Get-Content $Status -Raw -Encoding UTF8 }
+    if (Test-Path $Json) {
+        $new = (Get-Item $Json).LastWriteTime
+        if ($new -ne $script:last) { $script:last = $new; Show-Status }
     }
 })
 $t.Start()
@@ -88,8 +141,8 @@ $v.Add_Tick({
     }
     if ($script:game) {
         $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-        $x = $screen.Right - $f.Width - 20
-        if ($f.Left -ne $x -or $f.Top -ne 160) { $f.Location = New-Object Drawing.Point($x, 160) }   # below the objective panel
+        $x = $screen.Right - $f.Width - 20; $y = $screen.Top + [int](($screen.Height - $f.Height) / 2)   # right edge, middle of the screen
+        if ($f.Left -ne $x -or $f.Top -ne $y) { $f.Location = New-Object Drawing.Point($x, $y) }
         [void][Win]::SetWindowPos($f.Handle, [IntPtr](-1), 0, 0, 0, 0, 0x13)   # back on top, without focus
     }
 })
