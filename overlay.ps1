@@ -120,7 +120,7 @@ function New-Panel($data) {
     # grows taller around the middle of the SCREEN. Above the middle edges rise to the right, below they fall,
     # edges stay straight. Measured on the game's objective panel: ~0.2 / screen height per pixel of width.
     $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $k = 0.2 / $screen.Height
+    $k = 0.35 / $screen.Height   # a bit more than measured (0.2), so the panel itself shows the bend
     $cy = $screen.Height / 2
     $y0 = [Math]::Max($screen.Height * 0.2, $screen.Height * 0.82 - $h)   # flat panel's top on screen: bottom just above the game's key hints (~84 %), never into the objective panel (~19 %)
     $f = 1 + $k * $w   # the right edge's growth
