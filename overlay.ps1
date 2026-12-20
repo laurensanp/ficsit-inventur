@@ -136,25 +136,29 @@ function New-Panel($data) {
     }
     $g.Dispose()
 
-    # curved like the game's HUD: it sits on a screen bent around you, so towards the right edge everything
-    # grows taller around the middle of the SCREEN. Above the middle edges rise to the right, below they fall,
-    # edges stay straight. Measured on the game's objective panel: ~0.2 / screen height per pixel of width.
+    # curved like the game's HUD: it sits on a screen bent around you. A column at screen x is stretched around
+    # the middle of the screen by 1 + 0.125 * u^2 (u: distance from the middle, 1 at the edge), so the bend grows
+    # towards the edge. Fits the objective panel (right edge ~7 % taller) and the key hints alike.
     $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $k = 0.2 / $screen.Height
-    $cy = $screen.Height / 2
     $s = 0.75   # drawn large for sharp text, shown at 75 %
-    $W = [int]($w * $s); $h0 = $h; $h = $h * $s
-    $f = 1 + $k * $W   # the right edge's growth
-    # flat panel's top on screen: the curved bottom ends just above the game's key hints (~84 %), the top stays below the objective panel (~28 %)
-    $y0 = [Math]::Max($screen.Height * 0.29, $cy + ($screen.Height * 0.82 - $cy) / $f - $h)
-    $topS = [Math]::Min($y0, $cy + ($y0 - $cy) * $f); $botS = [Math]::Max($y0 + $h, $cy + ($y0 + $h - $cy) * $f)
-    $H = [int][Math]::Ceiling($botS - $topS) + 1
+    $outW = [int]($w * $s); $h0 = $h; $h = $h * $s   # not $outW: that is $w
+    $cx = $screen.Width / 2; $cy = $screen.Height / 2
+    $left = $screen.Width - $outW - [int]($screen.Width * 0.01)   # where the panel sits, see the 50 ms timer
+    $u = { param($x) 1 + 0.125 * [Math]::Pow(($left + $x - $cx) / $cx, 2) }
+    $base = & $u 0
+    $F = { param($x) (& $u $x) / $base }   # relative to the left edge, so the panel keeps its size
+    $fR = & $F $outW; $fL = 1
+    # flat top: the curved bottom ends just above the key hints (~84 %), the top stays below the objective panel (~28 %)
+    $y0 = [Math]::Max($cy + ($screen.Height * 0.29 - $cy) / $fR, $cy + ($screen.Height * 0.82 - $cy) / $fR - $h)
+    $tops = @(($cy + ($y0 - $cy) * $fL), ($cy + ($y0 - $cy) * $fR)); $bots = @(($cy + ($y0 + $h - $cy) * $fL), ($cy + ($y0 + $h - $cy) * $fR))
+    $topS = [Math]::Min($tops[0], $tops[1]); $botS = [Math]::Max($bots[0], $bots[1])
+    $outH = [int][Math]::Ceiling($botS - $topS) + 1   # not $H: PowerShell names ignore case, that is $h
     $script:panelY = [int]$topS
-    $out = New-Object Drawing.Bitmap $W, $H, ([Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $out = New-Object Drawing.Bitmap $outW, $outH, ([Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [Drawing.Graphics]::FromImage($out)
     $g.Clear([Drawing.Color]::Transparent); $g.InterpolationMode = 'HighQualityBilinear'; $g.PixelOffsetMode = 'Half'
-    for ($x = 0; $x -lt $W; $x++) {
-        $fx = 1 + $k * $x
+    for ($x = 0; $x -lt $outW; $x++) {
+        $fx = & $F $x
         $top = $cy + ($y0 - $cy) * $fx - $topS
         $dest = New-Object Drawing.RectangleF($x, $top, 1, ($h * $fx))
         $g.DrawImage($flat, $dest, (New-Object Drawing.RectangleF(($x / $s), 0, (1 / $s), $h0)), [Drawing.GraphicsUnit]::Pixel)
