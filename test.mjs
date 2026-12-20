@@ -37,24 +37,31 @@ test('reads the client mod file', async () => {
   assert.match(text, /"Desc_Cement_C" unknown/);   // no game folder, so no name list
 });
 
-test('automatic target: craftable parts, weighted by building use, plus open milestones of the tier', async () => {
+test('automatic target: presets for building, milestones and everything', async () => {
   const { autoTarget, check } = await import('./inventur.mjs');
   const item = (c) => `(ItemClass="/Script/Engine.BlueprintGeneratedClass'/Game/X/${c}.${c}_C'",Amount=`;
   const docs = {
-    Schematic_Start_C: { mType: 'EST_Custom', mUnlocks: [{ mRecipes: `("/Script/Engine.BlueprintGeneratedClass'/Game/X/Recipe_Plate.Recipe_Plate_C'","/Script/Engine.BlueprintGeneratedClass'/Game/X/Recipe_Wall.Recipe_Wall_C'")` }] },
+    Schematic_Start_C: { mType: 'EST_Custom', mUnlocks: [{ mRecipes: `("/Script/Engine.BlueprintGeneratedClass'/Game/X/Recipe_Plate.Recipe_Plate_C'","/Script/Engine.BlueprintGeneratedClass'/Game/X/Recipe_Wall.Recipe_Wall_C'","/Script/Engine.BlueprintGeneratedClass'/Game/X/Recipe_Wall2.Recipe_Wall2_C'","/Script/Engine.BlueprintGeneratedClass'/Game/X/Recipe_Wall3.Recipe_Wall3_C'","/Script/Engine.BlueprintGeneratedClass'/Game/X/Recipe_Gift.Recipe_Gift_C'")` }] },
     'Schematic_1-1_C': { mType: 'EST_Milestone', mTechTier: '1', mUnlocks: [] },
     'Schematic_1-2_C': { mType: 'EST_Milestone', mTechTier: '1', mCost: `(${item('Desc_Plate')}300))` },
     'Schematic_2-1_C': { mType: 'EST_Milestone', mTechTier: '2', mCost: `(${item('Desc_Gear')}999))` },
     Recipe_Plate_C: { mProduct: `(${item('Desc_Plate')}2))`, mIngredients: `(${item('Desc_Ore')}3))`, mProducedIn: '("Build_Constructor")' },
     Recipe_Wall_C: { mProduct: `(${item('Desc_Wall')}1))`, mIngredients: `(${item('Desc_Plate')}40))`, mProducedIn: '("/Game/BP_BuildGun.BP_BuildGun_C")' },
+    Recipe_Wall2_C: { mProduct: `(${item('Desc_Wall')}1))`, mIngredients: `(${item('Desc_Plate')}1))`, mProducedIn: '("/Game/BP_BuildGun.BP_BuildGun_C")' },
+    Recipe_Wall3_C: { mProduct: `(${item('Desc_Wall')}1))`, mIngredients: `(${item('Desc_Plate')}1),${item('Desc_Bow')}5))`, mProducedIn: '("/Game/BP_BuildGun.BP_BuildGun_C")' },
+    Recipe_Gift_C: { mProduct: `(${item('Desc_Bow')}1))`, mIngredients: `(${item('Desc_Ore')}1))`, mProducedIn: '("Build_Constructor")' },
+    Desc_Bow_C: { mForm: 'RF_SOLID', group: 'FGItemDescriptor', mDisplayName: 'Bow' },
     Desc_Plate_C: { mForm: 'RF_SOLID', group: 'FGItemDescriptor', mDisplayName: 'Plate' },
     Desc_Ore_C: { mForm: 'RF_SOLID', group: 'FGResourceDescriptor', mDisplayName: 'Ore' },
     Desc_Gear_C: { mForm: 'RF_SOLID', group: 'FGItemDescriptor', mDisplayName: 'Gear' },
     Desc_Wall_C: { mForm: 'RF_SOLID', group: 'FGBuildingDescriptor', mDisplayName: 'Wall' },
   };
-  const { tier, target } = autoTarget(docs, ['Schematic_Start_C', 'Schematic_1-1_C']);
+  const bought = ['Schematic_Start_C', 'Schematic_1-1_C'];
+  const { tier, target } = autoTarget(docs, bought);
   assert.equal(tier, 1);
-  assert.deepEqual(target, { Desc_Plate_C: 300 });   // 40 x 4 = 160 for building, the open milestone wants 300; no ore, no wall, no tier-2 gear
+  assert.deepEqual(target, { Desc_Plate_C: 200 });   // build preset: (40 + 1 + 1) x 4, rounded up to 50; no ore, no wall, no bow (only one building needs it)
+  assert.deepEqual(autoTarget(docs, bought, 'milestones').target, { Desc_Plate_C: 300 });   // the open tier-1 milestone, not the tier-2 gear
+  assert.deepEqual(autoTarget(docs, bought, 'all').target, { Desc_Plate_C: 500, Desc_Bow_C: 50 });
 
   const os = await import('node:os');
   const file = `${os.tmpdir()}/fi-test-auto.json`;
@@ -71,4 +78,14 @@ test('the automatic amounts are cut to the free slots, most-needed first', async
   assert.deepEqual(fitSlots(target, docs, 10), target);
   assert.deepEqual(fitSlots(target, docs, 5), { A_C: 1000, B_C: 100, C_C: 50 });
   assert.deepEqual(fitSlots(target, docs, 2), { A_C: 500, B_C: 50 });
+});
+
+test('an own preset from settings is used as it is', async () => {
+  const { check } = await import('./inventur.mjs');
+  const os = await import('node:os');
+  const file = `${os.tmpdir()}/fi-test-preset.json`;
+  fs.writeFileSync(file, JSON.stringify({ player: 'me', schematics: ['X_C'], items: { Desc_SteelBeam_C: 5 } }));
+  const text = await check({ gameFolder: '', player: '', auto: true, preset: 'trains', presets: { trains: { Desc_SteelBeam_C: 500 } }, target: {} }, file);
+  assert.match(text, /trains/);
+  assert.match(text, /Desc_SteelBeam_C\s+495/);
 });

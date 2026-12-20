@@ -7,7 +7,7 @@ import https from 'node:https';
 import path from 'node:path';
 import { Parser } from '@etothepii/satisfactory-file-parser';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 const DIR = import.meta.dirname;
 const SETTINGS = path.join(DIR, 'settings.json');
 const LOG = path.join(DIR, 'ficsit-inventur.log');
@@ -24,12 +24,20 @@ const DEFAULTS = {
   language: 'en-US',
   minutes: 5,
   auto: true,
+  preset: 'build',
+  presets: {},
   target: {},
 };
 
-// Automatic target from what is unlocked (the mod lists the bought schematics, the game's docs say what they unlock):
-// every solid part you can make counts, weighted by how much the unlocked buildings use it,
-// plus the cost of the milestones still open in your current tier. "target" in settings.json wins.
+// Automatic target from what is unlocked (the mod lists the bought schematics, the game's docs say what they unlock).
+// "preset" picks what you are about to do; "target" in settings.json wins over all of them:
+//   build       building material: what at least 3 unlocked buildings need, more of what they use most (default)
+//   milestones  the cost of the milestones still open in your current tier
+//   explore     fuel, ammo and healing you can make
+//   all         every part you can make, plus both of the above
+// Your own presets go in "presets": { "trains": { "Steel Beam": 500 } }, they are used as they are.
+export const PRESETS = ['build', 'milestones', 'explore', 'all'];
+const EXPLORE = /Biofuel|Rebar|Cartridge|Ammo|Nobelisk|Inhaler|Medicinal|Berry|Nut|Shroom/i;
 const classes = (text) => [...String(text ?? '').matchAll(/\.([\w-]+_C)\\?'"?(?:,Amount=(\d+))?/g)].map(([, c, n]) => [c, Number(n ?? 1)]);
 const roundUp = (n) => Math.ceil(n / 50) * 50;
 const MAX = 2000;   // a building with many variants (foundations) must not ask for ten thousand concrete
@@ -52,24 +60,27 @@ export function fitSlots(target, docs, free) {
   return Object.fromEntries(kept.map((c) => [c, Math.min(target[c], give[c] * stack(c))]));
 }
 
-export function autoTarget(docs, bought) {
+export function autoTarget(docs, bought, preset = 'build') {
   const owned = new Set(bought);
   const recipes = new Set(bought.flatMap((s) => (docs[s]?.mUnlocks ?? []).flatMap((u) => classes(u.mRecipes).map(([c]) => c))));
-  const isPart = (c) => docs[c]?.mForm === 'RF_SOLID' && /Descriptor(Biomass|NuclearFuel)?$|AmmoType/.test(docs[c].group) && !/Building|Vehicle|Equipment/.test(docs[c].group);
-  const want = {}, use = {};
-  const raise = (c, n) => { if (isPart(c)) want[c] = Math.max(want[c] ?? 0, n); };
+  const isPart = (c) => docs[c]?.mForm === 'RF_SOLID' && /Descriptor(Biomass|NuclearFuel|PowerBoosterFuel)?$|AmmoType|Consumable/.test(docs[c].group) && !/Building|Vehicle|Equipment/.test(docs[c].group);
+  const craftable = new Set(), use = {}, uses = {};
   for (const r of recipes) {
     const recipe = docs[r];
     if (!recipe) continue;
-    for (const [c] of classes(recipe.mProduct)) raise(c, 50);   // you can make it: keep at least a little (ores and wood are never products)
-    // what the build gun needs counts most; one-off buildings (Space Elevator, AWESOME Shop) count at most 50 each
-    if (/BuildGun/.test(recipe.mProducedIn)) for (const [c, n] of classes(recipe.mIngredients)) use[c] = (use[c] ?? 0) + Math.min(n, 50);
+    for (const [c] of classes(recipe.mProduct)) if (isPart(c)) craftable.add(c);   // ores and wood are never products
+    // one-off buildings (Space Elevator, AWESOME Shop) count at most 50 each
+    if (/BuildGun/.test(recipe.mProducedIn)) for (const [c, n] of classes(recipe.mIngredients)) { use[c] = (use[c] ?? 0) + Math.min(n, 50); uses[c] = (uses[c] ?? 0) + 1; }
   }
-  for (const [c, n] of Object.entries(use)) if (want[c]) raise(c, Math.min(MAX, roundUp(n * 4)));
+  const want = {}, raise = (c, n) => { if (craftable.has(c)) want[c] = Math.max(want[c] ?? 0, n); };
+  if (preset === 'all') for (const c of craftable) raise(c, 50);
+  // build: only real building material, used by at least 3 buildings (no FICSMAS decorations, no one-off parts)
+  for (const [c, n] of Object.entries(use)) if (preset === 'all' || (preset === 'build' && uses[c] >= 3)) raise(c, Math.min(MAX, roundUp(n * 4)));
+  if (preset === 'explore') for (const c of craftable) if (EXPLORE.test(docs[c].mDisplayName ?? c)) raise(c, Number(docs[c].mCachedStackSize) || 100);
   const tier = Math.max(-1, ...bought.filter((s) => docs[s]?.mType === 'EST_Milestone').map((s) => Number(docs[s].mTechTier)));
-  for (const [s, d] of Object.entries(docs)) {
+  if (preset === 'all' || preset === 'milestones') for (const [s, d] of Object.entries(docs)) {
     if (d.mType !== 'EST_Milestone' || owned.has(s) || Number(d.mTechTier) > tier) continue;
-    for (const [c, n] of classes(d.mCost)) raise(c, n);
+    for (const [c, n] of classes(d.mCost)) if (isPart(c)) want[c] = (want[c] ?? 0) + n;   // all open milestones together
   }
   return { tier, target: want };
 }
@@ -204,7 +215,9 @@ export async function check(cfg, file) {
   const docs = gameDocs(cfg.gameFolder, cfg.language);
   const names = itemNames(docs);
   const have = inventories[me];
-  const auto = cfg.auto && schematics?.length ? autoTarget(docs, schematics) : null;   // schematics only come from the mod
+  const own = cfg.presets?.[cfg.preset];
+  const auto = own ? { tier: -1, target: {}, fixed: own }
+    : cfg.auto && schematics?.length ? autoTarget(docs, schematics, PRESETS.includes(cfg.preset) ? cfg.preset : 'build') : null;   // schematics only come from the mod
   if (auto && slots) {
     // your own entries come first; worn equipment takes no inventory slot; 3 slots stay free for pickups
     const resolve = resolver(have, names);
@@ -216,7 +229,7 @@ export async function check(cfg, file) {
     }
     auto.target = fitSlots(auto.target, docs, free);
   }
-  const target = { ...auto?.target, ...cfg.target };
+  const target = { ...auto?.target, ...auto?.fixed, ...cfg.target };
   if (!Object.keys(target).length) {
     const template = Object.fromEntries(Object.entries(have).sort((a, b) => b[1] - a[1]).map(([cls, n]) => [names[cls] ?? cls, n]));
     return `No target list yet. This is what you carry now, as a template for "target":\n${JSON.stringify(template, null, 2)}`;
@@ -228,7 +241,7 @@ export async function check(cfg, file) {
   if (more > 0) missing.length = SHOWN;
   const width = Math.max(0, ...missing.map(([n]) => n.length));
   return [
-    (missing.length ? `Missing (as of ${asOf}` : `All there (as of ${asOf}`) + (auto?.tier >= 0 ? `, tier ${auto.tier})` : ')') + (missing.length ? ':' : ''),
+    (missing.length ? `Missing (as of ${asOf}` : `All there (as of ${asOf}`) + (auto ? `, ${cfg.preset}${auto.tier >= 0 ? `, tier ${auto.tier}` : ''})` : ')') + (missing.length ? ':' : ''),
     ...missing.map(([name, count, want]) => `${name.padEnd(width)} ${String(want - count).padStart(5)}`),
     ...(more > 0 ? [`... and ${more} more`] : []),
     ...unknown.map((u) => `? "${u}" unknown`),
