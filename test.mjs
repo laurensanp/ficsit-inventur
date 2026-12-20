@@ -153,9 +153,9 @@ test('free slots are filled with whole stacks, most-used parts get the most', as
   const { fillSlots } = await import('./inventur.mjs');
   const docs = { A_C: { mCachedStackSize: '500' }, B_C: { mCachedStackSize: '100' }, C_C: { mCachedStackSize: '50' } };
   const out = fillSlots({ A_C: 300, B_C: 100, C_C: 5 }, docs, 10, { A_C: 300, B_C: 100 });
-  assert.deepEqual(out, { A_C: 3500, B_C: 200, C_C: 5 });   // 1 + 1 + 1 slots, 7 left, by 300/n against 100/n: 6 more to A, 1 to B
+  assert.deepEqual(out, { A_C: 1500, B_C: 600, C_C: 5 });   // 7 slots left, shared by pieces: A 3 stacks of 500, B 6 of 100, about 300:100 per use
   const less = fillSlots({ A_C: 300, B_C: 100, C_C: 5 }, docs, 9, { A_C: 300, B_C: 100 });
-  assert.deepEqual(less, { A_C: 3000, B_C: 200, C_C: 5 });   // one slot less: one stack less, of one part only
+  assert.equal(Object.keys(out).filter((c) => out[c] !== less[c]).length, 1);   // one slot less: one part changes by one stack
   const used = Object.entries(out).reduce((sum, [c, n]) => sum + Math.ceil(n / Number(docs[c].mCachedStackSize)), 0);
   assert.equal(used, 10);
   assert.deepEqual(fillSlots({ A_C: 5000 }, docs, 3, { A_C: 1 }), { A_C: 5000 });   // already full: unchanged

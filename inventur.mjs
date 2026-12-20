@@ -7,7 +7,7 @@ import https from 'node:https';
 import path from 'node:path';
 import { Parser } from '@etothepii/satisfactory-file-parser';
 
-export const VERSION = '0.9.1';
+export const VERSION = '0.9.2';
 const DIR = import.meta.dirname;
 const SETTINGS = path.join(DIR, 'settings.json');
 const LOG = path.join(DIR, 'ficsit-inventur.log');
@@ -70,7 +70,7 @@ export function fitSlots(target, docs, free) {
 }
 
 // Fill the slots that are still free with full stacks, shared by weight (the most-used parts get the most).
-// One slot at a time to the part with the highest weight per stack it has (like seats in an election):
+// One slot at a time to the part with the highest weight per piece it would have (like seats in an election):
 // one slot more or less changes one part by one stack, nothing else jumps.
 export function fillSlots(target, docs, free, weight) {
   const stack = (c) => Number(docs[c]?.mCachedStackSize) || 100;
@@ -81,7 +81,8 @@ export function fillSlots(target, docs, free, weight) {
   const parts = Object.keys(weight).filter((c) => weight[c] > 0);
   if (left <= 0 || !parts.length) return target;
   for (; left > 0; left--) {
-    const c = parts.reduce((best, x) => (weight[x] / (stacks[x] + 1) > weight[best] / (stacks[best] + 1) ? x : best));
+    // per piece, not per slot: a stack of concrete holds 500, one of iron plates 200
+    const c = parts.reduce((best, x) => (weight[x] / ((stacks[x] + 1) * stack(x)) > weight[best] / ((stacks[best] + 1) * stack(best)) ? x : best));
     stacks[c]++; out[c] += stack(c);
   }
   return out;
