@@ -48,24 +48,24 @@ $f = New-Object Windows.Forms.Form
 $f.FormBorderStyle = 'None'; $f.ShowInTaskbar = $false; $f.TopMost = $true
 $f.StartPosition = 'Manual'; $f.Location = New-Object Drawing.Point(-32000, -32000); $f.Size = New-Object Drawing.Size(1, 1)   # off screen until the first picture
 
-# Drawn like the game's own hologram labels: a see-through grey panel, white title, orange line,
-# tilted in perspective (left edge taller than the right). Missing counts orange, too much blue.
 $Json   = Join-Path $Dir 'status.json'
-$Icons  = Join-Path $Dir 'icons'
+$Icons  = Join-Path $Dir 'icons64'
+$bold   = [Drawing.FontStyle]::Bold
 $fonts  = @{
-    title = New-Object Drawing.Font('Segoe UI', 11, [Drawing.FontStyle]::Bold)
-    row   = New-Object Drawing.Font('Segoe UI', 9.5)
-    info  = New-Object Drawing.Font('Segoe UI', 8)
+    head  = New-Object Drawing.Font('Segoe UI', 11.5, $bold)   # "Objective: Complete Phase 3"
+    small = New-Object Drawing.Font('Segoe UI', 8.5, $bold)    # "Pod will return in: ..."
+    badge = New-Object Drawing.Font('Segoe UI', 9, $bold)      # the count on a tile
 }
-$white  = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(245, 245, 245))
-$grey   = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(185, 185, 185))
-$orange = [Drawing.Color]::FromArgb(240, 140, 45)
+$white  = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(250, 250, 250))
+$orange = [Drawing.Color]::FromArgb(236, 142, 52)
 $colors = @{
-    missing = New-Object Drawing.SolidBrush $orange
-    surplus = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(110, 190, 255))
+    missing = $white
+    surplus = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(120, 195, 255))
 }
-$panel  = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(150, 32, 32, 34))
+$panel  = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(222, 46, 54, 68))   # the HUD's slate blue
+$badgeB = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(240, 58, 66, 80))
 $line   = New-Object Drawing.Pen $orange, 2
+$en     = [Globalization.CultureInfo]::GetCultureInfo('en-US')
 $script:images = @{}
 function Get-Icon($cls) {
     if (-not $script:images.ContainsKey($cls)) {
@@ -76,54 +76,73 @@ function Get-Icon($cls) {
     }
     $script:images[$cls]
 }
-# Flat panel first, then tilted: column by column, each one shorter towards the right
+# Drawn like the game's objective panel: slate blue blocks, an orange label and white text over an orange
+# line, light tiles with the icon and a dark count badge. Flat first, then curved like the HUD.
 function New-Panel($data) {
     $rows = @(if ($data) { $data.rows })
-    $info = if ($data -and $data.title -match 'as of ([^,]+), ([^,]+), tier (\d+)') { "$($Matches[2])  $([char]0xB7)  tier $($Matches[3])  $([char]0xB7)  $($Matches[1])" } elseif ($data) { $data.title } else { 'loading inventory ...' }
-    $rowH = 24; $pad = 10; $ringD = 18; $icon = 18   # ringD: the room for the icon
-    $measure = [Drawing.Graphics]::FromImage((New-Object Drawing.Bitmap 1, 1))
-    $exact = [Drawing.StringFormat]::GenericTypographic   # measures the text itself, no padding around it
-    $nameW = 0; foreach ($r in $rows) { $nameW = [Math]::Max($nameW, $measure.MeasureString("$($r.name): +$($r.n)", $fonts.row, 999, $exact).Width) }
-    $numW = 24   # the gap after the colon and room at the right edge
-    $w = [int][Math]::Max([Math]::Max($measure.MeasureString('Inventory', $fonts.title).Width, $measure.MeasureString($info, $fonts.info).Width) + 2 * $pad, 2 * $pad + $ringD + 8 + $nameW + $numW + 6)
-    $measure.Dispose()
-    $extra = $(if ($data.more) { 1 } else { 0 }) + $(if ($data.moreSurplus) { 1 } else { 0 })
-    $h = [int](46 + $rows.Count * $rowH + $extra * 18 + $(if ($rows | Where-Object kind -eq 'surplus') { 6 } else { 0 }) + $pad)
+    if ($data -and $data.title -match 'as of ([^,]+), ([^,]+), tier (\d+)') { $time = $Matches[1]; $sub = (Get-Culture).TextInfo.ToTitleCase($Matches[2]) + ", Tier $($Matches[3])" }
+    else { $time = ''; $sub = $(if ($data) { '' } else { 'loading ...' }) }
+    $w = 375; $tile = 60; $gap = 10; $perRow = 5; $side = ($w - $perRow * $tile - ($perRow - 1) * $gap) / 2
+    $missing = @($rows | Where-Object kind -eq 'missing'); $surplus = @($rows | Where-Object kind -eq 'surplus')
+    $tilesH = { param($n) [Math]::Ceiling($n / $perRow) * ($tile + $gap) }
+    $h1 = 40 + (& $tilesH $missing.Count) + $(if ($data.more) { 18 } else { 0 }) + 4
+    $h2 = 26 + $(if ($surplus.Count) { 34 + (& $tilesH $surplus.Count) + $(if ($data.moreSurplus) { 18 } else { 0 }) } else { 0 }) + 2
+    $h = [int]($h1 + 3 + $h2)
     $flat = New-Object Drawing.Bitmap $w, $h, ([Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [Drawing.Graphics]::FromImage($flat)
     $g.TextRenderingHint = 'AntiAliasGridFit'; $g.SmoothingMode = 'AntiAlias'; $g.InterpolationMode = 'HighQualityBicubic'
     $g.Clear([Drawing.Color]::Transparent)
-    $g.FillRectangle($panel, 0, 0, $w, $h)
-    $g.DrawString('Inventory', $fonts.title, $white, $pad - 2, 4)
-    $g.DrawLine($line, 4, 29, $w - 4, 29)
-    $g.DrawString($info, $fonts.info, $grey, $pad - 1, 31)
-    $y = 48; $prev = 'missing'
-    $more = { param($n, $brush) $g.DrawString("... and $n more", $fonts.info, $brush, $pad + $ringD + 8, $y) }
-    foreach ($r in $rows) {
-        if ($r.kind -ne $prev) {   # end of the missing part: its "... more", then a gap
-            if ($data.more) { & $more $data.more $grey; $y += 18; $data.more = 0 }
-            $y += 6; $prev = $r.kind
-        }
-        $img = Get-Icon $r.cls
-        if ($img) { $g.DrawImage($img, $pad + ($ringD - $icon) / 2, $y + 1 + ($ringD - $icon) / 2, $icon, $icon) }
-        $x = $pad + $ringD + 8
-        $g.DrawString("$($r.name):", $fonts.row, $white, $x, $y + 3, $exact)
-        $num = $(if ($r.kind -eq 'surplus') { '+' } else { '' }) + $r.n
-        $g.DrawString($num, $fonts.row, $colors[[string]$r.kind], $x + $g.MeasureString("$($r.name):", $fonts.row, 999, $exact).Width + 5, $y + 3, $exact)   # right after the label, as on the game's signs
-        $y += $rowH
+    $exact = [Drawing.StringFormat]::GenericTypographic
+    $center = { param($text, $font, $brush, $y) $g.DrawString($text, $font, $brush, ($w - $g.MeasureString($text, $font, 999, $exact).Width) / 2, $y, $exact) }
+    # "Label: text" centred, label orange, text white, the orange line under it
+    $header = { param($label, $text, $y)
+        $lw = $g.MeasureString("$label ", $fonts.head, 999, $exact).Width; $tw = $g.MeasureString($text, $fonts.head, 999, $exact).Width
+        $x = ($w - $lw - $tw) / 2
+        $g.DrawString("$label ", $fonts.head, (New-Object Drawing.SolidBrush $orange), $x, $y, $exact)
+        $g.DrawString($text, $fonts.head, $white, $x + $lw, $y, $exact)
+        $g.DrawLine($line, 8, $y + 24, $w - 8, $y + 24)
     }
-    if ($data.more) { & $more $data.more $grey; $y += 18 }
-    if ($data.moreSurplus) { & $more $data.moreSurplus $colors.surplus }
+    $tiles = { param($list, $y)
+        $i = 0
+        foreach ($r in $list) {
+            $tx = $side + ($i % $perRow) * ($tile + $gap); $ty = $y + [Math]::Floor($i / $perRow) * ($tile + $gap)
+            $rect = New-Object Drawing.Rectangle([int]$tx, [int]$ty, $tile, $tile)
+            $grad = New-Object Drawing.Drawing2D.LinearGradientBrush($rect, [Drawing.Color]::FromArgb(226, 229, 233), [Drawing.Color]::FromArgb(176, 182, 189), 90)
+            $g.FillRectangle($grad, $rect); $grad.Dispose()
+            $img = Get-Icon $r.cls
+            if ($img) { $g.DrawImage($img, [int]$tx + 6, [int]$ty + 3, 48, 48) }
+            $num = $(if ($r.kind -eq 'surplus') { '+' } else { '' }) + [string]::Format($en, '{0:N0}', [int]$r.n)
+            $bw = $g.MeasureString($num, $fonts.badge, 999, $exact).Width + 8
+            $g.FillRectangle($badgeB, [float]($tx + $tile - $bw), [float]($ty + $tile - 17), [float]$bw, [float]19)
+            $g.DrawString($num, $fonts.badge, $colors[[string]$r.kind], [float]($tx + $tile - $bw + 4), [float]($ty + $tile - 16), $exact)
+            $i++
+        }
+    }
+    # block 1: what is missing
+    $g.FillRectangle($panel, 0, 0, $w, $h1)
+    & $header 'Missing:' $sub 6
+    & $tiles $missing 40
+    if ($data.more) { & $center "... and $($data.more) more" $fonts.small $white ($h1 - 20) }
+    # block 2, after a thin gap: as of, and what is too much
+    $y2 = $h1 + 3
+    $g.FillRectangle($panel, 0, $y2, $w, $h2)
+    & $center $(if ($time) { "As of: $time" } else { $sub }) $fonts.small $white ($y2 + 6)
+    if ($surplus.Count) {
+        & $header 'Too Much:' 'Put Away' ($y2 + 24)
+        & $tiles $surplus ($y2 + 58)
+        if ($data.moreSurplus) { & $center "... and $($data.moreSurplus) more" $fonts.small $colors.surplus ($y2 + $h2 - 20) }
+    }
     $g.Dispose()
 
     # curved like the game's HUD: it sits on a screen bent around you, so towards the right edge everything
     # grows taller around the middle of the SCREEN. Above the middle edges rise to the right, below they fall,
     # edges stay straight. Measured on the game's objective panel: ~0.2 / screen height per pixel of width.
     $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $k = 0.35 / $screen.Height   # a bit more than measured (0.2), so the panel itself shows the bend
+    $k = 0.2 / $screen.Height
     $cy = $screen.Height / 2
-    $y0 = [Math]::Max($screen.Height * 0.2, $screen.Height * 0.82 - $h)   # flat panel's top on screen: bottom just above the game's key hints (~84 %), never into the objective panel (~19 %)
     $f = 1 + $k * $w   # the right edge's growth
+    # flat panel's top on screen: the curved bottom ends just above the game's key hints (~84 %), the top stays below the objective panel (~28 %)
+    $y0 = [Math]::Max($screen.Height * 0.29, $cy + ($screen.Height * 0.82 - $cy) / $f - $h)
     $topS = [Math]::Min($y0, $cy + ($y0 - $cy) * $f); $botS = [Math]::Max($y0 + $h, $cy + ($y0 + $h - $cy) * $f)
     $H = [int][Math]::Ceiling($botS - $topS) + 1
     $script:panelY = [int]$topS
@@ -234,7 +253,7 @@ $v.Add_Tick({
     }
     $a = if ($script:game -and $script:shown) { 255 } else { 0 }   # faded out instead of Hide/Show: never steals focus from the game
     $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $x = $screen.Right - $script:bmp.Width - 20; $y = $screen.Top + $script:panelY   # right edge; the height comes with the picture, see New-Panel
+    $x = $screen.Right - $script:bmp.Width - [int]($screen.Width * 0.03); $y = $screen.Top + $script:panelY   # right edge in line with the objective panel; the height comes with the picture, see New-Panel
     if ($a -ne $script:alpha -or $x -ne $script:px -or $y -ne $script:py) {
         $script:alpha = $a; $script:px = $x; $script:py = $y
         [void][Win]::Push($f.Handle, $script:bmp, $x, $y, [byte]$a)

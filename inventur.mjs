@@ -7,7 +7,7 @@ import https from 'node:https';
 import path from 'node:path';
 import { Parser } from '@etothepii/satisfactory-file-parser';
 
-export const VERSION = '0.10.5';
+export const VERSION = '0.11.0';
 const DIR = import.meta.dirname;
 const SETTINGS = path.join(DIR, 'settings.json');
 const LOG = path.join(DIR, 'ficsit-inventur.log');
@@ -325,9 +325,9 @@ function load() {
 
 const mtime = (f) => fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0;
 
-// Item icons for the overlay, 32 px from the Satisfactory wiki, kept in icons/<class>.png.
+// Item icons for the overlay, 64 px from the Satisfactory wiki, kept in icons64/<class>.png.
 // One try per item and run: an item without a wiki picture just shows without icon.
-const ICONS = path.join(DIR, 'icons');
+const ICONS = path.join(DIR, 'icons64');
 const tried = new Set();
 async function icons(rows) {
   fs.mkdirSync(ICONS, { recursive: true });
@@ -336,7 +336,7 @@ async function icons(rows) {
     if (tried.has(cls) || fs.existsSync(file)) continue;
     tried.add(cls);
     try {
-      const res = await fetch(`https://satisfactory.wiki.gg/wiki/Special:FilePath/${encodeURIComponent(name.replaceAll(' ', '_'))}.png?width=32`,
+      const res = await fetch(`https://satisfactory.wiki.gg/wiki/Special:FilePath/${encodeURIComponent(name.replaceAll(' ', '_'))}.png?width=64`,
         { headers: { 'User-Agent': 'ficsit-inventur' }, signal: AbortSignal.timeout(10_000) });
       if (res.ok && res.headers.get('content-type') === 'image/png') fs.writeFileSync(file, Buffer.from(await res.arrayBuffer()));
       else log(`no icon for ${name} (${res.status})`);
