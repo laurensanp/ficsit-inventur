@@ -148,3 +148,13 @@ test('FICSMAS never counts, and "exclude" keeps parts out', async () => {
   assert.ok(!r.rows.some((x) => x.kind === 'missing' && (/FICSMAS|Candy/.test(x.name) || x.name === 'Biomass')));
   assert.ok(r.rows.some((x) => x.kind === 'surplus' && x.name === 'Biomass'));   // carried but excluded: too much
 });
+
+test('free slots are filled with whole stacks, most-used parts get the most', async () => {
+  const { fillSlots } = await import('./inventur.mjs');
+  const docs = { A_C: { mCachedStackSize: '500' }, B_C: { mCachedStackSize: '100' }, C_C: { mCachedStackSize: '50' } };
+  const out = fillSlots({ A_C: 300, B_C: 100, C_C: 5 }, docs, 10, { A_C: 300, B_C: 100 });
+  assert.deepEqual(out, { A_C: 3500, B_C: 200, C_C: 5 });   // 1 + 1 + 1 slots, 7 left: 5 to A, 1 to B (3:1), the last one to A
+  const used = Object.entries(out).reduce((sum, [c, n]) => sum + Math.ceil(n / Number(docs[c].mCachedStackSize)), 0);
+  assert.equal(used, 10);
+  assert.deepEqual(fillSlots({ A_C: 5000 }, docs, 3, { A_C: 1 }), { A_C: 5000 });   // already full: unchanged
+});

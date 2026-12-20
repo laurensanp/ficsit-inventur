@@ -7,7 +7,7 @@ import https from 'node:https';
 import path from 'node:path';
 import { Parser } from '@etothepii/satisfactory-file-parser';
 
-export const VERSION = '0.8.0';
+export const VERSION = '0.9.0';
 const DIR = import.meta.dirname;
 const SETTINGS = path.join(DIR, 'settings.json');
 const LOG = path.join(DIR, 'ficsit-inventur.log');
@@ -68,6 +68,21 @@ export function fitSlots(target, docs, free) {
   return Object.fromEntries(kept.map((c) => [c, Math.min(target[c], give[c] * stack(c))]));
 }
 
+// Fill the slots that are still free with full stacks, shared by weight (the most-used parts get the most).
+export function fillSlots(target, docs, free, weight) {
+  const stack = (c) => Number(docs[c]?.mCachedStackSize) || 100;
+  const out = { ...target };
+  for (const c of Object.keys(weight)) out[c] = Math.ceil((out[c] ?? 0) / stack(c)) * stack(c) || stack(c);   // whole stacks
+  let left = free - Object.keys(out).reduce((sum, c) => sum + Math.ceil(out[c] / stack(c)), 0);
+  const order = Object.keys(weight).sort((a, b) => weight[b] - weight[a]);
+  const total = order.reduce((sum, c) => sum + weight[c], 0);
+  if (left <= 0 || !total) return target;
+  const share = left;
+  for (const c of order) { const n = Math.floor(share * weight[c] / total); out[c] += n * stack(c); left -= n; }
+  for (const c of order) if (left-- > 0) out[c] += stack(c);
+  return out;
+}
+
 export function autoTarget(docs, bought, preset = 'build') {
   const owned = new Set(bought);
   const recipes = new Set(bought.filter((s) => !FICSMAS.test(s)).flatMap((s) => (docs[s]?.mUnlocks ?? []).flatMap((u) => classes(u.mRecipes).map(([c]) => c))));
@@ -83,7 +98,8 @@ export function autoTarget(docs, bought, preset = 'build') {
   const want = {}, raise = (c, n) => { if (craftable.has(c)) want[c] = Math.max(want[c] ?? 0, n); };
   if (preset === 'all') for (const c of craftable) raise(c, 50);
   // build: more of what many buildings use (at least 3), and always enough for any one building of the build menu (min)
-  for (const [c, n] of Object.entries(use)) if (preset === 'all' || (preset === 'build' && uses[c] >= 3)) raise(c, Math.min(MAX, roundUp(n * 4)));
+  const weight = {};   // how much the buildings use it: who gets the slots that are left
+  for (const [c, n] of Object.entries(use)) if (preset === 'all' || (preset === 'build' && uses[c] >= 3)) { raise(c, Math.min(MAX, roundUp(n * 4))); if (craftable.has(c)) weight[c] = n; }
   const min = {};
   if (preset === 'all' || preset === 'build') {
     for (const [c, n] of Object.entries(single)) if (isPart(c) && docs[c].group !== 'FGResourceDescriptor') { min[c] = n; want[c] = Math.max(want[c] ?? 0, n); }
@@ -94,7 +110,7 @@ export function autoTarget(docs, bought, preset = 'build') {
     if (d.mType !== 'EST_Milestone' || owned.has(s) || Number(d.mTechTier) > tier) continue;
     for (const [c, n] of classes(d.mCost)) if (isPart(c)) want[c] = (want[c] ?? 0) + n;   // all open milestones together
   }
-  return { tier, target: want, min };
+  return { tier, target: want, min, weight };
 }
 const SLOTS = ['mInventory', 'mArmsEquipmentSlot', 'mBackEquipmentSlot', 'mLegsEquipmentSlot', 'mHeadEquipmentSlot', 'mBodyEquipmentSlot'];
 
@@ -254,6 +270,7 @@ export async function evaluate(cfg, file) {
       if (!/Equipment/.test(docs[c]?.group ?? '')) free -= Math.ceil(n / (Number(docs[c]?.mCachedStackSize) || 100));
     }
     auto.target = fitSlots(auto.target, docs, free);
+    if (auto.weight) auto.target = fillSlots(auto.target, docs, free, auto.weight);   // and fill the rest, so only the free slots stay empty
     for (const [c, n] of Object.entries(auto.min ?? {})) if (!resolve(c) || !(c in cfg.target)) auto.target[c] = Math.max(auto.target[c] ?? 0, n);   // never cut below one of each building
   }
   const target = { ...auto?.target, ...auto?.fixed, ...cfg.target };
@@ -288,7 +305,7 @@ export async function evaluate(cfg, file) {
     ...missing.map(([name, count, want, cls]) => ({ kind: 'missing', cls, name, n: want - count })),
     ...surplus.map(([name, n, cls]) => ({ kind: 'surplus', cls, name, n })),
   ];
-  return { text, rows, title, more: Math.max(0, more), moreSurplus };
+  return { text, rows, title, more: Math.max(0, more), moreSurplus, target };
 }
 
 export const check = async (cfg, file) => (await evaluate(cfg, file)).text;
