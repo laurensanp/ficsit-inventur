@@ -229,7 +229,7 @@ $v.Add_Tick({
     }
     $a = if ($script:game -and $script:shown) { 255 } else { 0 }   # faded out instead of Hide/Show: never steals focus from the game
     $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $x = $screen.Right - $script:bmp.Width - 20; $y = $screen.Top + [int](($screen.Height - $script:bmp.Height) / 2)   # right edge, middle of the screen
+    $x = $screen.Right - $script:bmp.Width - 20; $y = $screen.Top + [Math]::Max([int]($screen.Height * 0.2), [int]($screen.Height * 0.82) - $script:bmp.Height)   # right edge, bottom just above the game's key hints (they start at ~84 %), top never above the objective panel (ends at ~19 %)
     if ($a -ne $script:alpha -or $x -ne $script:px -or $y -ne $script:py) {
         $script:alpha = $a; $script:px = $x; $script:py = $y
         [void][Win]::Push($f.Handle, $script:bmp, $x, $y, [byte]$a)
