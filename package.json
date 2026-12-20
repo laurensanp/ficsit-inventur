@@ -1,6 +1,6 @@
 {
   "name": "ficsit-inventur",
-  "version": "0.11.2",
+  "version": "0.11.3",
   "description": "In-game overlay for Satisfactory that shows what your inventory is missing from your target list",
   "type": "module",
   "private": true,

@@ -142,20 +142,22 @@ function New-Panel($data) {
     $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $k = 0.2 / $screen.Height
     $cy = $screen.Height / 2
-    $f = 1 + $k * $w   # the right edge's growth
+    $s = 0.75   # drawn large for sharp text, shown at 75 %
+    $W = [int]($w * $s); $h0 = $h; $h = $h * $s
+    $f = 1 + $k * $W   # the right edge's growth
     # flat panel's top on screen: the curved bottom ends just above the game's key hints (~84 %), the top stays below the objective panel (~28 %)
     $y0 = [Math]::Max($screen.Height * 0.29, $cy + ($screen.Height * 0.82 - $cy) / $f - $h)
     $topS = [Math]::Min($y0, $cy + ($y0 - $cy) * $f); $botS = [Math]::Max($y0 + $h, $cy + ($y0 + $h - $cy) * $f)
     $H = [int][Math]::Ceiling($botS - $topS) + 1
     $script:panelY = [int]$topS
-    $out = New-Object Drawing.Bitmap $w, $H, ([Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $out = New-Object Drawing.Bitmap $W, $H, ([Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [Drawing.Graphics]::FromImage($out)
     $g.Clear([Drawing.Color]::Transparent); $g.InterpolationMode = 'HighQualityBilinear'; $g.PixelOffsetMode = 'Half'
-    for ($x = 0; $x -lt $w; $x++) {
+    for ($x = 0; $x -lt $W; $x++) {
         $fx = 1 + $k * $x
         $top = $cy + ($y0 - $cy) * $fx - $topS
         $dest = New-Object Drawing.RectangleF($x, $top, 1, ($h * $fx))
-        $g.DrawImage($flat, $dest, (New-Object Drawing.RectangleF($x, 0, 1, $h)), [Drawing.GraphicsUnit]::Pixel)
+        $g.DrawImage($flat, $dest, (New-Object Drawing.RectangleF(($x / $s), 0, (1 / $s), $h0)), [Drawing.GraphicsUnit]::Pixel)
     }
     $g.Dispose(); $flat.Dispose()
     $out
@@ -255,7 +257,7 @@ $v.Add_Tick({
     }
     $a = if ($script:game -and $script:shown) { 255 } else { 0 }   # faded out instead of Hide/Show: never steals focus from the game
     $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $x = $screen.Right - $script:bmp.Width - [int]($screen.Width * 0.03); $y = $screen.Top + $script:panelY   # right edge in line with the objective panel; the height comes with the picture, see New-Panel
+    $x = $screen.Right - $script:bmp.Width - [int]($screen.Width * 0.01); $y = $screen.Top + $script:panelY   # close to the right edge; the height comes with the picture, see New-Panel
     if ($a -ne $script:alpha -or $x -ne $script:px -or $y -ne $script:py) {
         $script:alpha = $a; $script:px = $x; $script:py = $y
         [void][Win]::Push($f.Handle, $script:bmp, $x, $y, [byte]$a)
