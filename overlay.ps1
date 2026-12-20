@@ -118,16 +118,18 @@ function New-Panel($data) {
     if ($data.moreSurplus) { & $more $data.moreSurplus $colors.surplus }
     $g.Dispose()
 
-    # perspective as on the game's signs: turned around the vertical middle, the right edge 6 % of the width shorter at top and bottom
-    $out = New-Object Drawing.Bitmap $w, $h, ([Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    # curved like the game's HUD at the right edge of the screen: every column a little taller towards the
+    # outside, around the panel's middle (the middle of the screen). Measured on the game's own panels:
+    # about 0.2 / screen height per pixel of width (the objective panel's right edge is ~7 % taller).
+    $k = 0.2 / [Windows.Forms.Screen]::PrimaryScreen.Bounds.Height
+    $H = [int][Math]::Ceiling($h * (1 + $k * $w)) + 1
+    $out = New-Object Drawing.Bitmap $w, $H, ([Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [Drawing.Graphics]::FromImage($out)
     $g.Clear([Drawing.Color]::Transparent); $g.InterpolationMode = 'HighQualityBilinear'; $g.PixelOffsetMode = 'Half'
-    $attr = New-Object Drawing.Imaging.ImageAttributes; $attr.SetWrapMode([Drawing.Drawing2D.WrapMode]::TileFlipXY)   # no faded edges between columns
     for ($x = 0; $x -lt $w; $x++) {
-        $t = $x / [Math]::Max(1, $w - 1)
-        $top = $w * 0.06 * $t; $bottom = $h - $top
-        $dest = New-Object Drawing.Rectangle($x, [int]$top, 1, [int]($bottom - $top))
-        $g.DrawImage($flat, $dest, $x, 0, 1, $h, [Drawing.GraphicsUnit]::Pixel, $attr)
+        $colH = $h * (1 + $k * $x)
+        $dest = New-Object Drawing.RectangleF($x, (($H - $colH) / 2), 1, $colH)
+        $g.DrawImage($flat, $dest, (New-Object Drawing.RectangleF($x, 0, 1, $h)), [Drawing.GraphicsUnit]::Pixel)
     }
     $g.Dispose(); $flat.Dispose()
     $out
