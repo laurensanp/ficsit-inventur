@@ -116,19 +116,24 @@ function New-Panel($data) {
     if ($data.moreSurplus) { & $more $data.moreSurplus $colors.surplus }
     $g.Dispose()
 
-    # curved like the game's HUD, as if on a bent screen around you: each column taller the further it is
-    # from the middle of the screen, growing with the square of that distance, so the edges are arcs
+    # curved like the game's HUD: it sits on a screen bent around you, so towards the right edge everything
+    # grows taller around the middle of the SCREEN. Above the middle edges rise to the right, below they fall,
+    # edges stay straight. Measured on the game's objective panel: ~0.2 / screen height per pixel of width.
     $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $left = $screen.Width - $w - 20   # where the panel sits, see the 50 ms timer
-    $grow = { param($x) 1 + 0.4 * [Math]::Pow(($left + $x - $screen.Width / 2) / ($screen.Width / 2), 2) }
-    $base = & $grow 0
-    $H = [int][Math]::Ceiling($h * (& $grow $w) / $base) + 1
+    $k = 0.2 / $screen.Height
+    $cy = $screen.Height / 2
+    $y0 = [Math]::Max($screen.Height * 0.2, $screen.Height * 0.82 - $h)   # flat panel's top on screen: bottom just above the game's key hints (~84 %), never into the objective panel (~19 %)
+    $f = 1 + $k * $w   # the right edge's growth
+    $topS = [Math]::Min($y0, $cy + ($y0 - $cy) * $f); $botS = [Math]::Max($y0 + $h, $cy + ($y0 + $h - $cy) * $f)
+    $H = [int][Math]::Ceiling($botS - $topS) + 1
+    $script:panelY = [int]$topS
     $out = New-Object Drawing.Bitmap $w, $H, ([Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [Drawing.Graphics]::FromImage($out)
     $g.Clear([Drawing.Color]::Transparent); $g.InterpolationMode = 'HighQualityBilinear'; $g.PixelOffsetMode = 'Half'
     for ($x = 0; $x -lt $w; $x++) {
-        $colH = $h * (& $grow $x) / $base
-        $dest = New-Object Drawing.RectangleF($x, (($H - $colH) / 2), 1, $colH)
+        $fx = 1 + $k * $x
+        $top = $cy + ($y0 - $cy) * $fx - $topS
+        $dest = New-Object Drawing.RectangleF($x, $top, 1, ($h * $fx))
         $g.DrawImage($flat, $dest, (New-Object Drawing.RectangleF($x, 0, 1, $h)), [Drawing.GraphicsUnit]::Pixel)
     }
     $g.Dispose(); $flat.Dispose()
@@ -229,7 +234,7 @@ $v.Add_Tick({
     }
     $a = if ($script:game -and $script:shown) { 255 } else { 0 }   # faded out instead of Hide/Show: never steals focus from the game
     $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $x = $screen.Right - $script:bmp.Width - 20; $y = $screen.Top + [Math]::Max([int]($screen.Height * 0.2), [int]($screen.Height * 0.82) - $script:bmp.Height)   # right edge, bottom just above the game's key hints (they start at ~84 %), top never above the objective panel (ends at ~19 %)
+    $x = $screen.Right - $script:bmp.Width - 20; $y = $screen.Top + $script:panelY   # right edge; the height comes with the picture, see New-Panel
     if ($a -ne $script:alpha -or $x -ne $script:px -or $y -ne $script:py) {
         $script:alpha = $a; $script:px = $x; $script:py = $y
         [void][Win]::Push($f.Handle, $script:bmp, $x, $y, [byte]$a)
