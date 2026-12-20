@@ -7,7 +7,7 @@ import https from 'node:https';
 import path from 'node:path';
 import { Parser } from '@etothepii/satisfactory-file-parser';
 
-export const VERSION = '0.7.0';
+export const VERSION = '0.8.0';
 const DIR = import.meta.dirname;
 const SETTINGS = path.join(DIR, 'settings.json');
 const LOG = path.join(DIR, 'ficsit-inventur.log');
@@ -27,6 +27,7 @@ const DEFAULTS = {
   minutes: 5,
   toggleKey: 'Insert',
   auto: true,
+  exclude: ['Biomass'],
   preset: 'build',
   presets: {},
   target: {},
@@ -42,6 +43,8 @@ const DEFAULTS = {
 export const PRESETS = ['build', 'milestones', 'explore', 'all'];
 // buildings there is only one of, standing from the start: not part of "enough for every building"
 const ONCE = /^Recipe_(SpaceElevator|TradingPost|HubTerminal|WorkBench)_C$/;
+// FICSMAS (the winter event): its schematics and items never count
+const FICSMAS = /XMas|Ficsmas|^Desc_(Gift|Snow|CandyCane|Fireworks|Snowball)/i;
 const EXPLORE = /Biofuel|Rebar|Cartridge|Ammo|Nobelisk|Inhaler|Medicinal|Berry|Nut|Shroom/i;
 const classes = (text) => [...String(text ?? '').matchAll(/\.([\w-]+_C)\\?'"?(?:,Amount=(\d+))?/g)].map(([, c, n]) => [c, Number(n ?? 1)]);
 const roundUp = (n) => Math.ceil(n / 50) * 50;
@@ -67,8 +70,8 @@ export function fitSlots(target, docs, free) {
 
 export function autoTarget(docs, bought, preset = 'build') {
   const owned = new Set(bought);
-  const recipes = new Set(bought.flatMap((s) => (docs[s]?.mUnlocks ?? []).flatMap((u) => classes(u.mRecipes).map(([c]) => c))));
-  const isPart = (c) => docs[c]?.mForm === 'RF_SOLID' && /Descriptor(Biomass|NuclearFuel|PowerBoosterFuel)?$|AmmoType|Consumable/.test(docs[c].group) && !/Building|Vehicle|Equipment/.test(docs[c].group);
+  const recipes = new Set(bought.filter((s) => !FICSMAS.test(s)).flatMap((s) => (docs[s]?.mUnlocks ?? []).flatMap((u) => classes(u.mRecipes).map(([c]) => c))));
+  const isPart = (c) => !FICSMAS.test(c) && docs[c]?.mForm === 'RF_SOLID' && /Descriptor(Biomass|NuclearFuel|PowerBoosterFuel)?$|AmmoType|Consumable/.test(docs[c].group) && !/Building|Vehicle|Equipment/.test(docs[c].group);
   const craftable = new Set(), use = {}, uses = {}, single = {};
   for (const r of recipes) {
     const recipe = docs[r];
@@ -233,9 +236,13 @@ export async function evaluate(cfg, file) {
   const stack = (c) => Number(docs[c]?.mCachedStackSize) || 100;
   const carriable = (c) => !/Equipment|Building|Vehicle/.test(docs[c]?.group ?? 'Equipment');
   if (auto && !own) {
+    // "exclude" in settings: never asked for, never kept as needed
+    const resolveX = resolver(have, names);
+    for (const e of cfg.exclude ?? []) { const c = resolveX(e); if (c) { delete auto.target[c]; delete auto.min?.[c]; } }
     // at most 2 stacks of anything; whatever else you carry counts as needed too: kept up to one stack, never asked for more
     for (const c of Object.keys(auto.target)) auto.target[c] = Math.max(Math.min(auto.target[c], MAX_STACKS * stack(c)), auto.min?.[c] ?? 0);
-    for (const c of Object.keys(have)) if (carriable(c) && !auto.target[c]) auto.target[c] = Math.min(have[c], stack(c));
+    const excluded = new Set((cfg.exclude ?? []).map(resolveX));
+    for (const c of Object.keys(have)) if (carriable(c) && !auto.target[c] && !excluded.has(c) && !FICSMAS.test(c)) auto.target[c] = Math.min(have[c], stack(c));
   }
   if (auto && slots) {
     // your own entries come first; worn equipment takes no inventory slot; 6 slots stay free for pickups

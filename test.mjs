@@ -135,3 +135,16 @@ test('build: the amount for one of every building survives the cut to the free s
   const rotor = r.rows.find((x) => x.cls === 'Desc_Rotor_C');
   assert.ok(rotor && rotor.n >= 10, 'the coal generator needs 10 rotors, so at least 10 are asked for even with 2 free slots');
 });
+
+test('FICSMAS never counts, and "exclude" keeps parts out', async () => {
+  const { evaluate } = await import('./inventur.mjs');
+  const os = await import('node:os');
+  const gameFolder = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Satisfactory';
+  if (!fs.existsSync(gameFolder)) return;   // needs the game's docs
+  const file = `${os.tmpdir()}/fi-test-xmas.json`;
+  const schematics = ['Schematic_StartingRecipes_C', 'Schematic_1-1_C', 'Schematic_XMassTree_T1_C', 'Research_XMas_1_C', 'Schematic_5-1_C'];
+  fs.writeFileSync(file, JSON.stringify({ player: 'me', slots: 60, schematics, items: { Desc_XmasBranch_C: 3, Desc_GenericBiomass_C: 50 } }));
+  const r = await evaluate({ gameFolder, language: 'en-US', player: '', auto: true, preset: 'build', exclude: ['Biomass'], target: {} }, file);
+  assert.ok(!r.rows.some((x) => x.kind === 'missing' && (/FICSMAS|Candy/.test(x.name) || x.name === 'Biomass')));
+  assert.ok(r.rows.some((x) => x.kind === 'surplus' && x.name === 'Biomass'));   // carried but excluded: too much
+});

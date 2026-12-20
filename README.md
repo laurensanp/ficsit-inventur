@@ -46,6 +46,7 @@ Run it again for `[1] Update  [2] Settings  [3] Uninstall  [0] Cancel`.
 | `language` | Language of the item names, a file name from `CommunityResources\Docs` (default `en-US`) |
 | `minutes` | Only with `source: server`: how often to check again |
 | `toggleKey` | Key that shows and hides the overlay in the game: `Insert` (default), `F8`, `Home`, ... (names as in .NET `Keys`) |
+| `exclude` | Parts that never count, in any preset: `["Biomass", "Reanimated SAM"]`. FICSMAS (the winter event) never counts anyway |
 | `auto` | `true` (default): build the target list from your progress (needs the mod) |
 | `preset` | `build`, `milestones`, `explore`, `all` or one of your own (the tray icon switches it) |
 | `presets` | Your own presets, used as they are: `{ "trains": { "Steel Beam": 500, "Steel Pipe": 300 } }` |
