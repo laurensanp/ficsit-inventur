@@ -372,6 +372,11 @@ async function watch() {
 if (import.meta.main) {
   const arg = process.argv[2];
   if (arg === '--settings') { load(); process.exit(); }   // only create the file, for the installer
+  if (arg === '--game') {   // the installer found the game here
+    load();
+    save({ ...JSON.parse(fs.readFileSync(SETTINGS, 'utf8').replace(/^\uFEFF/, '')), gameFolder: process.argv[3] });
+    process.exit();
+  }
   (arg === '--watch' ? watch() : check(load(), arg).then(console.log)).catch((e) => {
     console.error(`Error: ${e.message}`);
     try { log(`Error: ${e.message}`); } catch {}

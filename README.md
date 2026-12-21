@@ -12,6 +12,7 @@ irm https://raw.githubusercontent.com/laurensanp/ficsit-inventur/main/install.ps
 ```
 
 The target list fills itself from your progress; the first run opens the settings in case you want to add your own items.
+It also finds your game (Steam or Epic, otherwise it asks) and puts the client mod and the Satisfactory Mod Loader (SML) into `FactoryGame\Mods`, with the game closed. An SML you already have, say from the Satisfactory Mod Manager, stays as it is. Uninstall removes the mod but leaves SML.
 Run it again for `[1] Update  [2] Settings  [3] Uninstall  [0] Cancel`.
 
 ## How it works
@@ -27,7 +28,7 @@ Run it again for `[1] Update  [2] Settings  [3] Uninstall  [0] Cancel`.
 - The overlay picks up the change within 2 seconds and shows what is missing, most-needed first (at most 12 lines), then the parts that take the most slots beyond your target (at most 10, with a count of the rest). The icons come from the Satisfactory wiki and are kept in the `icons` folder.
 - Item names come from the docs the game ships (`CommunityResources\Docs\en-US.json`), so they match the game. Playing in another language: set `language`, for example `de`.
 - The overlay shows only while Satisfactory is in front (checked every 50 ms), and clicks pass through it. **Insert** shows and hides it in the game; pick another key with `toggleKey`. Presets, Settings and Quit are in its tray icon.
-- The mod needs the Satisfactory Mod Loader (SML) in your game. To build it, see [mod/BUILD.md](mod/BUILD.md).
+- The mod needs the Satisfactory Mod Loader (SML) in your game; the installer sets up both. It takes the mod from `FicsitInventur-Windows.zip` in the latest release, so every release needs that file attached. To build it, see [mod/BUILD.md](mod/BUILD.md).
 
 **Without the mod**, if you are an admin on the server: set `"source": "server"`. It then fetches the newest autosave every few minutes through the official dedicated server API (port 7777). That needs the admin password or an API token (`server.GenerateAPIToken` in the server console). The server certificate is pinned on the first connection; if it changes, the program stops before the password or token goes out.
 
