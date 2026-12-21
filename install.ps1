@@ -24,7 +24,7 @@ function New-Link($Pfad) {
     $l.TargetPath = 'wscript.exe'; $l.Arguments = "`"$Dir\start.vbs`""; $l.WorkingDirectory = $Dir; $l.Save()
 }
 
-# The game folder: Steam (all libraries), then Epic, then the one in settings.json, else ask.
+# The game folder: Steam (all libraries), then Epic, then the one in settings.json. No questions asked.
 function Find-Game {
     $found = @()
     $steam = (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
@@ -41,19 +41,16 @@ function Find-Game {
     }
     if (Test-Path $Cfg) { $found += (Get-Content $Cfg -Raw | ConvertFrom-Json).gameFolder }
     $game = $found | Where-Object { $_ -and (Test-Path (Join-Path $_ 'FactoryGame')) } | Select-Object -First 1
-    while (-not $game) {
-        $game = Read-Host 'Satisfactory folder not found. Paste its path (empty = skip the mod)'
-        if (-not $game) { return $null }
-        if (-not (Test-Path (Join-Path $game 'FactoryGame'))) { Write-Host 'No FactoryGame folder in there.'; $game = $null }
-    }
+    if (-not $game) { Write-Host 'Satisfactory not found, mod skipped. Put your game folder under "gameFolder" in the settings and run Update.' -ForegroundColor Yellow }
     return $game
 }
 
 # The client mod and the Satisfactory Mod Loader (SML) it needs, into <game>\FactoryGame\Mods.
 # SML stays as it is if already there (e.g. from the Satisfactory Mod Manager).
 function Install-Mod($Game) {
-    while (Get-Process -Name 'FactoryGame*' -ErrorAction SilentlyContinue) {
-        if ((Read-Host 'Satisfactory is running. Close it, then press Enter (s = skip the mod)') -eq 's') { return }
+    if (Get-Process -Name 'FactoryGame*' -ErrorAction SilentlyContinue) {
+        Write-Host 'Waiting for Satisfactory to close ...' -ForegroundColor Yellow
+        while (Get-Process -Name 'FactoryGame*' -ErrorAction SilentlyContinue) { Start-Sleep 2 }
     }
     $mods = Join-Path $Game 'FactoryGame\Mods'
     New-Item -ItemType Directory -Force $mods | Out-Null

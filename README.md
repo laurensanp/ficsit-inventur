@@ -12,7 +12,7 @@ irm https://raw.githubusercontent.com/laurensanp/ficsit-inventur/main/install.ps
 ```
 
 The target list fills itself from your progress; the first run opens the settings in case you want to add your own items.
-It also finds your game (Steam or Epic, otherwise it asks) and puts the client mod and the Satisfactory Mod Loader (SML) into `FactoryGame\Mods`, with the game closed. An SML you already have, say from the Satisfactory Mod Manager, stays as it is. Uninstall removes the mod but leaves SML.
+It also finds your game (Steam or Epic) and puts the client mod and the Satisfactory Mod Loader (SML) into `FactoryGame\Mods`, waiting until the game is closed. An SML you already have, say from the Satisfactory Mod Manager, stays as it is. Uninstall removes the mod but leaves SML.
 Run it again for `[1] Update  [2] Settings  [3] Uninstall  [0] Cancel`.
 
 ## How it works
