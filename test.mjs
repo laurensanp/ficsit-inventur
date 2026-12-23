@@ -114,17 +114,20 @@ test('too much: parts beyond the target come as surplus rows', async () => {
   assert.match(r.text, /Too much:\nConcrete\s+400/);
 });
 
-test('what you carry counts as needed, up to one stack; automatic amounts stop at 2 stacks', async () => {
+test('carrying a part never puts it on the list; automatic amounts stop at 2 stacks', async () => {
   const { evaluate } = await import('./inventur.mjs');
   const os = await import('node:os');
   const gameFolder = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Satisfactory';
   if (!fs.existsSync(gameFolder)) return;   // needs the game's docs
   const file = `${os.tmpdir()}/fi-test-carry.json`;
-  fs.writeFileSync(file, JSON.stringify({ player: 'me', slots: 60, schematics: ['Schematic_StartingRecipes_C', 'Schematic_1-1_C'],
-    items: { Desc_Gunpowder_C: 26, Desc_Silica_C: 800 } }));
-  const r = await evaluate({ gameFolder, language: 'en-US', player: '', auto: true, preset: 'build', target: {} }, file);
-  assert.ok(!r.rows.some((x) => x.cls === 'Desc_Gunpowder_C'));   // 26 carried: fine, not asked for more
-  assert.deepEqual(r.rows.find((x) => x.cls === 'Desc_Silica_C'), { kind: 'surplus', cls: 'Desc_Silica_C', name: 'Silica', n: 600 });   // one stack of 200 kept
+  const check = (items) => {
+    fs.writeFileSync(file, JSON.stringify({ player: 'me', slots: 60, schematics: ['Schematic_StartingRecipes_C', 'Schematic_1-1_C'], items }));
+    return evaluate({ gameFolder, language: 'en-US', player: '', auto: true, preset: 'build', target: { 'Iron Rod': 600 } }, file);
+  };
+  const r = await check({ Desc_CoolingSystem_C: 17, Desc_IronRod_C: 5 });
+  assert.deepEqual(r.rows.find((x) => x.cls === 'Desc_CoolingSystem_C'), { kind: 'surplus', cls: 'Desc_CoolingSystem_C', name: 'Cooling System', n: 17 });
+  assert.deepEqual(r.rows.filter((x) => x.cls === 'Desc_IronRod_C').map((x) => x.n), [595]);   // your own entry, once
+  assert.ok(!(await check({})).rows.some((x) => x.cls === 'Desc_CoolingSystem_C'));   // put away: gone, not missing
   assert.ok(r.rows.filter((x) => x.kind === 'missing').every((x) => x.n <= 1000));   // concrete: 2 stacks of 500
 });
 
@@ -134,7 +137,7 @@ test('build: the amount for one of every building survives the cut to the free s
   const gameFolder = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Satisfactory';
   if (!fs.existsSync(gameFolder)) return;   // needs the game's docs
   const file = `${os.tmpdir()}/fi-test-min.json`;
-  fs.writeFileSync(file, JSON.stringify({ player: 'me', slots: 8, schematics: ['Schematic_StartingRecipes_C', 'Schematic_1-1_C', 'Schematic_1-2_C', 'Schematic_2-1_C', 'Schematic_3-1_C'], items: {} }));
+  fs.writeFileSync(file, JSON.stringify({ player: 'me', slots: 8, schematics: ['Schematic_StartingRecipes_C', 'Schematic_Tutorial1_C', 'Schematic_Tutorial1_5_C', 'Schematic_Tutorial2_C', 'Schematic_Tutorial3_C', 'Schematic_Tutorial4_C', 'Schematic_Tutorial5_C', 'Schematic_1-1_C', 'Schematic_1-2_C', 'Schematic_2-1_C', 'Schematic_3-1_C'], items: {} }));
   const r = await evaluate({ gameFolder, language: 'en-US', player: '', auto: true, preset: 'build', target: {} }, file);
   const rotor = r.rows.find((x) => x.cls === 'Desc_Rotor_C');
   assert.ok(rotor && rotor.n >= 10, 'the coal generator needs 10 rotors, so at least 10 are asked for even with 2 free slots');
@@ -165,20 +168,16 @@ test('free slots are filled with whole stacks, most-used parts get the most', as
   assert.deepEqual(fillSlots({ A_C: 5000 }, docs, 3, { A_C: 1 }), { A_C: 5000 });   // already full: unchanged
 });
 
-test('a part you carried once stays on the list after you put it away', async () => {
-  const { evaluate } = await import('./inventur.mjs');
-  const os = await import('node:os');
-  const gameFolder = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Satisfactory';
-  if (!fs.existsSync(gameFolder)) return;   // needs the game's docs
-  const file = `${os.tmpdir()}/fi-test-memory.json`;
-  const cfg = { gameFolder, language: 'en-US', player: '', auto: true, preset: 'build', target: {} };
-  const memory = {};
-  fs.writeFileSync(file, JSON.stringify({ player: 'me', slots: 60, schematics: ['Schematic_StartingRecipes_C'], items: { Desc_QuartzCrystal_C: 128 } }));
-  await evaluate(cfg, file, memory);
-  assert.equal(memory.Desc_QuartzCrystal_C, 128);
-  fs.writeFileSync(file, JSON.stringify({ player: 'me', slots: 60, schematics: ['Schematic_StartingRecipes_C'], items: {} }));
-  const r = await evaluate(cfg, file, memory);
-  assert.deepEqual(r.rows.find((x) => x.cls === 'Desc_QuartzCrystal_C'), { kind: 'missing', cls: 'Desc_QuartzCrystal_C', name: 'Quartz Crystal', n: 128 });
+test('only parts your progress really allows: recipe, machine and every ingredient', async () => {
+  const { gameDocs, obtainable } = await import('./inventur.mjs');
+  const docs = gameDocs('C:\\Program Files (x86)\\Steam\\steamapps\\common\\Satisfactory');
+  if (!docs.Recipe_Motor_C) return;   // needs the game's docs
+  const start = ['Recipe_IngotIron_C', 'Recipe_IronRod_C', 'Recipe_Screw_C', 'Recipe_SmelterBasicMk1_C', 'Recipe_ConstructorMk1_C'];
+  const can = (...more) => obtainable(docs, [...start, ...more]);
+  assert.ok(can().has('Desc_IronScrew_C') && can().has('Desc_SAM_C') && !can().has('Desc_Motor_C'));
+  assert.ok(!can('Recipe_Motor_C').has('Desc_Motor_C'));   // recipe there, stator and rotor not
+  assert.ok(!can('Recipe_Plastic_C').has('Desc_Plastic_C'));   // no refinery, no oil
+  assert.ok(can('Recipe_Plastic_C', 'Recipe_OilRefinery_C', 'Recipe_OilPump_C').has('Desc_Plastic_C'));
 });
 
 // A server answer without a server: api() only needs https.request
@@ -199,12 +198,11 @@ test('server: a connection lost in the middle of the answer is an error, not a h
   await assert.rejects(api({ server: 'x:1', certificate: 'AA' }, 'HealthCheck'), /aborted/);
 });
 
-test('--watch survives broken settings.json and remembered.json, and never logs the password', async (t) => {
+test('--watch survives a broken settings.json and never logs the password', async (t) => {
   const dir = fs.mkdtempSync(path.join(import.meta.dirname, 'tmp-'));   // in here, so node_modules is found
   const at = (f) => path.join(dir, f);
   fs.copyFileSync(path.join(import.meta.dirname, 'inventur.mjs'), at('inventur.mjs'));
   fs.writeFileSync(at('settings.json'), '{ "password": secret1234 }');
-  fs.writeFileSync(at('remembered.json'), '');
   const child = spawn(process.execPath, [at('inventur.mjs'), '--watch'], { env: { ...process.env, LOCALAPPDATA: dir }, stdio: 'ignore' });
   t.after(async () => { const gone = new Promise((r) => child.once('exit', r)); if (child.kill()) await gone; fs.rmSync(dir, { recursive: true }); });
   const status = async (re) => { for (let i = 0; i < 80; i++) { try { if (re.test(fs.readFileSync(at('status.txt'), 'utf8'))) return; } catch {} await new Promise((r) => setTimeout(r, 100)); } assert.fail(`status.txt never matched ${re}`); };

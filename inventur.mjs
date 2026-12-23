@@ -7,11 +7,10 @@ import https from 'node:https';
 import path from 'node:path';
 import { Parser } from '@etothepii/satisfactory-file-parser';
 
-export const VERSION = '0.12.0';
+export const VERSION = '0.13.0';
 const DIR = import.meta.dirname;
 const SETTINGS = path.join(DIR, 'settings.json');
 const LOG = path.join(DIR, 'ficsit-inventur.log');
-const MEMORY = path.join(DIR, 'remembered.json');   // every part you ever carried, and the most of it (up to a stack)
 // The client mod (mod/FicsitInventur) writes your inventory here
 export const MOD_FILE = path.join(process.env.LOCALAPPDATA ?? '', 'ficsit-inventur', 'inventory.json');
 const FREE_SLOTS = 6;   // kept free for what you pick up on the way
@@ -88,17 +87,37 @@ export function fillSlots(target, docs, free, weight) {
   return out;
 }
 
+// Everything you can really have by now: found in the world, or made by an unlocked recipe in an unlocked machine
+// from parts you can have. A part from a crash site whose recipe is still locked is not in here.
+const PUMPS = { Desc_Water_C: 'Desc_WaterPump_C', Desc_LiquidOil_C: 'Desc_OilPump_C', Desc_NitrogenGas_C: 'Desc_FrackingSmasher_C' };
+export function obtainable(docs, recipes) {
+  const all = Object.values(docs).filter((d) => d.mProduct), made = new Set(all.flatMap((d) => classes(d.mProduct).map(([c]) => c)));
+  const open = [...recipes].map((r) => docs[r]).filter(Boolean);
+  const built = new Set(open.filter((d) => /BuildGun/.test(d.mProducedIn)).flatMap((d) => classes(d.mProduct).map(([c]) => c)));
+  const parts = open.filter((d) => !/BuildGun/.test(d.mProducedIn)).filter((d) => {
+    const machines = [...String(d.mProducedIn ?? '').matchAll(/\.Build_(\w+_C)/g)].map(([, c]) => `Desc_${c}`);
+    return !machines.length || /WorkBenchComponent|WorkshopComponent/.test(d.mProducedIn) || machines.some((m) => built.has(m) || !made.has(m));
+  });
+  const can = new Set(Object.keys(docs).filter((c) => (PUMPS[c] ? built.has(PUMPS[c]) : docs[c].group === 'FGResourceDescriptor' || !made.has(c))));
+  for (let size = -1; size !== can.size;) {
+    size = can.size;
+    for (const d of parts) if (classes(d.mIngredients).every(([c]) => can.has(c))) for (const [c] of classes(d.mProduct)) can.add(c);
+  }
+  return can;
+}
+
 export function autoTarget(docs, bought, preset = 'build') {
   const owned = new Set(bought);
   const recipes = new Set(bought.filter((s) => !FICSMAS.test(s)).flatMap((s) => (docs[s]?.mUnlocks ?? []).flatMap((u) => classes(u.mRecipes).map(([c]) => c))));
-  const isPart = (c) => !FICSMAS.test(c) && docs[c]?.mForm === 'RF_SOLID' && /Descriptor(Biomass|NuclearFuel|PowerBoosterFuel)?$|AmmoType|Consumable/.test(docs[c].group) && !/Building|Vehicle|Equipment/.test(docs[c].group);
+  const can = obtainable(docs, recipes);
+  const isPart = (c) => can.has(c) && !FICSMAS.test(c) && docs[c]?.mForm === 'RF_SOLID' && /Descriptor(Biomass|NuclearFuel|PowerBoosterFuel)?$|AmmoType|Consumable/.test(docs[c].group) && !/Building|Vehicle|Equipment/.test(docs[c].group);
   const craftable = new Set(), use = {}, uses = {}, single = {};
   for (const r of recipes) {
     const recipe = docs[r];
     if (!recipe) continue;
     for (const [c] of classes(recipe.mProduct)) if (isPart(c)) craftable.add(c);   // ores and wood are never products
     // one-off buildings (Space Elevator, AWESOME Shop) count at most 50 each
-    if (/BuildGun/.test(recipe.mProducedIn)) for (const [c, n] of classes(recipe.mIngredients)) { use[c] = (use[c] ?? 0) + Math.min(n, 50); uses[c] = (uses[c] ?? 0) + 1; if (!ONCE.test(r)) single[c] = Math.max(single[c] ?? 0, n); }
+    if (/BuildGun/.test(recipe.mProducedIn) && classes(recipe.mIngredients).every(([c]) => can.has(c))) for (const [c, n] of classes(recipe.mIngredients)) { use[c] = (use[c] ?? 0) + Math.min(n, 50); uses[c] = (uses[c] ?? 0) + 1; if (!ONCE.test(r)) single[c] = Math.max(single[c] ?? 0, n); }
   }
   const want = {}, raise = (c, n) => { if (craftable.has(c)) want[c] = Math.max(want[c] ?? 0, n); };
   if (preset === 'all') for (const c of craftable) raise(c, 50);
@@ -245,8 +264,7 @@ async function fetchInventories(cfg, file = cfg.source === 'mod' ? MOD_FILE : un
 
 // One pass: fetch the inventory, compare, return the text for the overlay/console
 // One pass: { text for status.txt, rows for the overlay: { kind: missing | surplus, cls, name, n } }
-// memory: { class: most ever carried }, filled in here; --watch keeps it in remembered.json
-export async function evaluate(cfg, file, memory = {}) {
+export async function evaluate(cfg, file) {
   const { inventories, asOf, schematics, slots } = await fetchInventories(cfg, file);
   const players = Object.keys(inventories);
   const me = players.length === 1 ? players[0] : players.find((p) => p.toLowerCase() === cfg.player.toLowerCase());
@@ -261,19 +279,16 @@ export async function evaluate(cfg, file, memory = {}) {
   const stack = (c) => Number(docs[c]?.mCachedStackSize) || 100;
   const carriable = (c) => !/Equipment|Building|Vehicle/.test(docs[c]?.group ?? 'Equipment');
   if (auto && !own) {
-    // "exclude" in settings: never asked for, never kept as needed
+    // "exclude" in settings: never asked for
     const resolveX = resolver(have, names);
     for (const e of cfg.exclude ?? []) { const c = resolveX(e); if (c) { delete auto.target[c]; delete auto.min?.[c]; } }
-    // at most 2 stacks of anything; whatever else you carry counts as needed too: kept up to one stack, never asked for more
+    // at most 2 stacks of anything. What you carry adds nothing to the list: only progress and your own "target" do
     for (const c of Object.keys(auto.target)) auto.target[c] = Math.max(Math.min(auto.target[c], MAX_STACKS * stack(c)), auto.min?.[c] ?? 0);
-    const excluded = new Set((cfg.exclude ?? []).map(resolveX));
-    // remembered, so a part you put away shows as missing instead of dropping off the list
-    for (const c of Object.keys(have)) if (carriable(c)) memory[c] = Math.max(memory[c] ?? 0, Math.min(have[c], stack(c)));
-    for (const [c, n] of Object.entries(memory)) if (!auto.target[c] && !excluded.has(c) && !FICSMAS.test(c)) auto.target[c] = n;
   }
   if (auto && slots) {
     // your own entries come first; worn equipment takes no inventory slot; 6 slots stay free for pickups
     const resolve = resolver(have, names);
+    const mine = new Set(Object.keys(cfg.target).map(resolve));
     let free = slots - FREE_SLOTS;
     for (const [entry, n] of Object.entries(cfg.target)) {
       const c = resolve(entry);
@@ -281,8 +296,8 @@ export async function evaluate(cfg, file, memory = {}) {
       if (!/Equipment/.test(docs[c]?.group ?? '')) free -= Math.ceil(n / (Number(docs[c]?.mCachedStackSize) || 100));
     }
     auto.target = fitSlots(auto.target, docs, free);
-    if (auto.weight) auto.target = fillSlots(auto.target, docs, free, auto.weight);   // and fill the rest, so only the free slots stay empty
-    for (const [c, n] of Object.entries(auto.min ?? {})) if (!resolve(c) || !(c in cfg.target)) auto.target[c] = Math.max(auto.target[c] ?? 0, n);   // never cut below one of each building
+    if (auto.weight) auto.target = fillSlots(auto.target, docs, free, Object.fromEntries(Object.entries(auto.weight).filter(([c]) => c in auto.target)));   // and fill the rest, so only the free slots stay empty
+    for (const [c, n] of Object.entries(auto.min ?? {})) if (!mine.has(c)) auto.target[c] = Math.max(auto.target[c] ?? 0, n);   // never cut below one of each building
   }
   const target = { ...auto?.target, ...auto?.fixed, ...cfg.target };
   if (!Object.keys(target).length) {
@@ -356,9 +371,6 @@ async function icons(rows) {
 // Mod: whenever the inventory or the settings change (checked every 2 s). Server: every "minutes".
 async function watch() {
   log(`started (version ${VERSION})`);
-  let memory = {};
-  try { memory = JSON.parse(fs.readFileSync(MEMORY, 'utf8')); }
-  catch (e) { if (e.code !== 'ENOENT') log('remembered.json was unreadable, starting a new one'); }
   let last = '', due = 0;
   for (;;) {
     try { process.kill(process.ppid, 0); }
@@ -372,8 +384,7 @@ async function watch() {
       let result;
       try {
         if (broken) throw broken;
-        result = await evaluate(cfg, undefined, memory);
-        fs.writeFileSync(MEMORY, JSON.stringify(memory, null, 2));
+        result = await evaluate(cfg);
       } catch (e) { result = { text: `Error: ${e.message}`, rows: [], title: `Error: ${e.message}` }; log(result.text); }
       await icons(result.rows);
       fs.writeFileSync(path.join(DIR, 'status.json'), JSON.stringify(result));
