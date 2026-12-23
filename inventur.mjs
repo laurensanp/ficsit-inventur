@@ -124,7 +124,7 @@ const save = (cfg) => fs.writeFileSync(SETTINGS, JSON.stringify(cfg, null, 2) + 
 
 // One call to the official server API. Servers usually have a self-signed certificate:
 // its fingerprint is pinned on first use; after that it must match, or no password is sent.
-function api(cfg, fn, data = {}, token) {
+export function api(cfg, fn, data = {}, token) {
   const [host, port = '7777'] = cfg.server.split(':');
   return new Promise((resolve, reject) => {
     const req = https.request({
@@ -133,10 +133,13 @@ function api(cfg, fn, data = {}, token) {
     }, (res) => {
       const parts = [];
       res.on('data', (p) => parts.push(p));
+      res.on('error', reject);   // connection lost in the middle of the answer
       res.on('end', () => {
         const body = Buffer.concat(parts);
         if (res.headers['content-disposition']) return resolve(body);   // a file (DownloadSaveGame)
-        const json = body.length ? JSON.parse(body.toString('utf8')) : {};
+        let json;
+        try { json = body.length ? JSON.parse(body.toString('utf8')) : {}; }
+        catch { return reject(new Error(`Not a Satisfactory server API (${cfg.server}, status ${res.statusCode})`)); }
         if (json.errorCode || res.statusCode >= 400) {
           return reject(new Error(`Server refused ${fn}: ${json.errorCode ?? res.statusCode} ${json.errorMessage ?? ''}`.trim()));
         }
@@ -318,9 +321,14 @@ export async function evaluate(cfg, file, memory = {}) {
 
 export const check = async (cfg, file) => (await evaluate(cfg, file)).text;
 
+function readSettings() {
+  try { return JSON.parse(fs.readFileSync(SETTINGS, 'utf8').replace(/^\uFEFF/, '')); }
+  catch { throw new Error('settings.json is not valid JSON, please check it (a missing comma or quote?).'); }   // not the original message: it quotes the file, passwords included
+}
+
 function load() {
   if (!fs.existsSync(SETTINGS)) save(DEFAULTS);
-  return { ...DEFAULTS, ...JSON.parse(fs.readFileSync(SETTINGS, 'utf8').replace(/^\uFEFF/, '')) };
+  return { ...DEFAULTS, ...readSettings() };
 }
 
 const mtime = (f) => fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0;
@@ -348,16 +356,22 @@ async function icons(rows) {
 // Mod: whenever the inventory or the settings change (checked every 2 s). Server: every "minutes".
 async function watch() {
   log(`started (version ${VERSION})`);
-  const memory = fs.existsSync(MEMORY) ? JSON.parse(fs.readFileSync(MEMORY, 'utf8')) : {};
+  let memory = {};
+  try { memory = JSON.parse(fs.readFileSync(MEMORY, 'utf8')); }
+  catch (e) { if (e.code !== 'ENOENT') log('remembered.json was unreadable, starting a new one'); }
   let last = '', due = 0;
   for (;;) {
-    const cfg = load();
+    try { process.kill(process.ppid, 0); }
+    catch (e) { if (e.code === 'ESRCH') { log('overlay is gone without closing (killed or crashed), stopping too'); return; } }
+    let cfg = DEFAULTS, broken;
+    try { cfg = load(); } catch (e) { broken = e; }
     const stamp = `${mtime(MOD_FILE)}|${mtime(SETTINGS)}`;
     if (cfg.source === 'mod' ? stamp !== last : Date.now() >= due) {
       last = stamp;
-      due = Date.now() + Math.max(1, cfg.minutes) * 60_000;
+      due = broken ? 0 : Date.now() + Math.max(1, cfg.minutes) * 60_000;
       let result;
       try {
+        if (broken) throw broken;
         result = await evaluate(cfg, undefined, memory);
         fs.writeFileSync(MEMORY, JSON.stringify(memory, null, 2));
       } catch (e) { result = { text: `Error: ${e.message}`, rows: [], title: `Error: ${e.message}` }; log(result.text); }
@@ -374,7 +388,7 @@ if (import.meta.main) {
   if (arg === '--settings') { load(); process.exit(); }   // only create the file, for the installer
   if (arg === '--game') {   // the installer found the game here
     load();
-    save({ ...JSON.parse(fs.readFileSync(SETTINGS, 'utf8').replace(/^\uFEFF/, '')), gameFolder: process.argv[3] });
+    save({ ...readSettings(), gameFolder: process.argv[3] });
     process.exit();
   }
   (arg === '--watch' ? watch() : check(load(), arg).then(console.log)).catch((e) => {

@@ -37,6 +37,10 @@ public static class Win {
 $Dir    = $PSScriptRoot
 $Status = Join-Path $Dir 'status.txt'
 $Cfg    = Join-Path $Dir 'settings.json'
+if (Test-Path "$Dir\node\node.exe") { $env:Path = "$Dir\node;$env:Path" }   # the installer's own Node.js
+$first = $false
+$mutex = New-Object Threading.Mutex($true, 'ficsit-inventur-overlay', [ref]$first)
+if (-not $first -and -not $Preview) { exit }   # already running: no second overlay
 
 function Start-Check {
     Start-Process node "`"$Dir\inventur.mjs`" --watch" -WorkingDirectory $Dir -WindowStyle Hidden -PassThru
@@ -80,8 +84,9 @@ function Get-Icon($cls) {
 # Flat first, then curved like the HUD.
 function New-Panel($data) {
     $rows = @(if ($data) { $data.rows })
-    if ($data -and $data.title -match 'as of ([^,]+), ([^,]+), tier (\d+)') { $time = $Matches[1]; $sub = (Get-Culture).TextInfo.ToTitleCase($Matches[2]) + ", Tier $($Matches[3])" }
-    else { $time = ''; $sub = $(if ($data) { '' } else { 'loading ...' }) }
+    # preset and tier are not always there (own presets, "auto": false)
+    if ($data -and $data.title -match 'as of ([^,)]+)(?:, ([^,)]+))?(?:, tier (\d+))?') { $time = $Matches[1]; $sub = (Get-Culture).TextInfo.ToTitleCase("$($Matches[2])") + $(if ($Matches[3]) { ", Tier $($Matches[3])" }) }
+    else { $time = ''; $sub = $(if (-not $data) { 'loading ...' } elseif ($data.title -like 'Error*') { 'error, see status.txt' } else { '' }) }
     $missing = @($rows | Where-Object kind -eq 'missing'); $surplus = @($rows | Where-Object kind -eq 'surplus')
     $rowH = 26; $tile = 22; $pad = 12
     $exact = [Drawing.StringFormat]::GenericTypographic
@@ -202,13 +207,14 @@ $menu.Add_Opening({
         $item = $menu.Items.Add("Preset: $n", $null, {
             param($sender)
             $s = Get-Content $Cfg -Raw -Encoding UTF8 | ConvertFrom-Json
+            if (-not $s) { return }   # broken JSON: leave the file alone
             $s | Add-Member preset ($sender.Tag) -Force
             [IO.File]::WriteAllText($Cfg, ($s | ConvertTo-Json -Depth 10))   # UTF-8 without BOM
         })
         $item.Tag = $n; $item.Checked = ($n -eq $current)
     }
     [void]$menu.Items.Add('-')
-    [void]$menu.Items.Add('Settings', $null, { Start-Process notepad $Cfg })
+    [void]$menu.Items.Add('Settings', $null, { Start-Process notepad "`"$Cfg`"" })
     [void]$menu.Items.Add('Quit', $null, { $f.Close() })
     $_.Cancel = $false
 })
@@ -269,5 +275,9 @@ $v.Add_Tick({
     if ($a) { [void][Win]::SetWindowPos($f.Handle, [IntPtr](-1), 0, 0, 0, 0, 0x13) }   # back on top, without focus
 })
 $v.Start()
-$f.Add_FormClosed({ $t.Stop(); $v.Stop(); $tray.Dispose(); Stop-Process -Id $script:node.Id -Force -ErrorAction SilentlyContinue })
+$f.Add_FormClosed({
+    # why it ended: UserClosing (Quit in the tray), WindowsShutDown, TaskManagerClosing, ...
+    [IO.File]::AppendAllText((Join-Path $Dir 'ficsit-inventur.log'), "$([DateTime]::UtcNow.ToString('o')) overlay closed ($($_.CloseReason))`n")
+    $t.Stop(); $v.Stop(); $tray.Dispose(); Stop-Process -Id $script:node.Id -Force -ErrorAction SilentlyContinue
+})
 [Windows.Forms.Application]::Run($f)

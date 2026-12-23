@@ -1,7 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { compare, inventoriesFromSave } from './inventur.mjs';
+import path from 'node:path';
+import https from 'node:https';
+import { EventEmitter } from 'node:events';
+import { spawn, spawnSync } from 'node:child_process';
+import { api, compare, inventoriesFromSave } from './inventur.mjs';
 
 const names = { Desc_SteelBeam_C: 'Steel Beam', Desc_Cement_C: 'Concrete' };
 
@@ -175,4 +179,43 @@ test('a part you carried once stays on the list after you put it away', async ()
   fs.writeFileSync(file, JSON.stringify({ player: 'me', slots: 60, schematics: ['Schematic_StartingRecipes_C'], items: {} }));
   const r = await evaluate(cfg, file, memory);
   assert.deepEqual(r.rows.find((x) => x.cls === 'Desc_QuartzCrystal_C'), { kind: 'missing', cls: 'Desc_QuartzCrystal_C', name: 'Quartz Crystal', n: 128 });
+});
+
+// A server answer without a server: api() only needs https.request
+const answer = (t, send) => t.mock.method(https, 'request', (_, onResponse) => {
+  const req = new EventEmitter(), socket = Object.assign(new EventEmitter(), { getPeerCertificate: () => ({ fingerprint256: 'AA' }) });
+  req.end = () => { const res = Object.assign(new EventEmitter(), { headers: {}, statusCode: 502 }); onResponse(res); send(res); };
+  setImmediate(() => { req.emit('socket', socket); socket.emit('secureConnect'); });
+  return req;
+});
+
+test('server: an answer that is not JSON is an error, not a crash', async (t) => {
+  answer(t, (res) => { res.emit('data', Buffer.from('<html>Bad Gateway')); res.emit('end'); });
+  await assert.rejects(api({ server: 'x:1', certificate: 'AA' }, 'HealthCheck'), /Not a Satisfactory server API/);
+});
+
+test('server: a connection lost in the middle of the answer is an error, not a hang', async (t) => {
+  answer(t, (res) => { if (!res.emit('error', new Error('aborted'))) assert.fail(); });
+  await assert.rejects(api({ server: 'x:1', certificate: 'AA' }, 'HealthCheck'), /aborted/);
+});
+
+test('--watch survives broken settings.json and remembered.json, and never logs the password', async (t) => {
+  const dir = fs.mkdtempSync(path.join(import.meta.dirname, 'tmp-'));   // in here, so node_modules is found
+  const at = (f) => path.join(dir, f);
+  fs.copyFileSync(path.join(import.meta.dirname, 'inventur.mjs'), at('inventur.mjs'));
+  fs.writeFileSync(at('settings.json'), '{ "password": secret1234 }');
+  fs.writeFileSync(at('remembered.json'), '');
+  const child = spawn(process.execPath, [at('inventur.mjs'), '--watch'], { env: { ...process.env, LOCALAPPDATA: dir }, stdio: 'ignore' });
+  t.after(async () => { const gone = new Promise((r) => child.once('exit', r)); if (child.kill()) await gone; fs.rmSync(dir, { recursive: true }); });
+  const status = async (re) => { for (let i = 0; i < 80; i++) { try { if (re.test(fs.readFileSync(at('status.txt'), 'utf8'))) return; } catch {} await new Promise((r) => setTimeout(r, 100)); } assert.fail(`status.txt never matched ${re}`); };
+  await status(/settings\.json is not valid JSON/);
+  fs.writeFileSync(at('settings.json'), '{}');
+  await status(/No data from the mod/);
+  assert.equal(child.exitCode, null);
+  assert.doesNotMatch(fs.readFileSync(at('ficsit-inventur.log'), 'utf8'), /secret/);
+});
+
+test('install.ps1: install, update, uninstall in a sandbox', { skip: process.platform !== 'win32' }, () => {
+  const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(import.meta.dirname, 'test-install.ps1')], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
 });
