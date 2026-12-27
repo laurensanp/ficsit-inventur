@@ -34,11 +34,12 @@ Run it again for `[1] Update  [2] Settings  [3] Uninstall  [0] Cancel`.
 
 **Satisfactory must run in "Borderless Window" display mode.** In real fullscreen no window can sit on top.
 
-## Refill from the Dimensional Depot
+## Refill from and upload to the Dimensional Depot
 
 The mod adds a small **Depot Refill** panel next to your inventory:
 
 - **Refill** fills every item on your list up to one stack, and takes only what you are missing. What you carry in several stacks or have equipped counts.
+- **Upload everything** sends all you carry to the depot, stack by stack through your upload slots, as far as the depot has room. It goes on when you close the inventory. Equipment (tools, weapons, the Factory Cart, what you wear, eat or heal with) stays with you, and so do items with a state of their own and what you pick up meanwhile. Items on your list go up too. Click again to stop.
 - **My items** opens the list: click an item to put it on or take it off. It offers what is in the depot and what you carry.
 - **Keep 25 % in depot**: this much of what the depot can hold of an item always stays in it, so refilling never empties it. Click to change it (0, 25, 50 or 75 %).
 - Afterwards the panel shows for a few seconds what was added and what is still missing, and why (depot low or inventory full).

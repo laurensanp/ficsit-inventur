@@ -48,6 +48,7 @@ private:
 	AFGCharacterPlayer* Pioneer() const;
 
 	UPROPERTY(Transient) TObjectPtr<URefillButton> RefillButton;
+	UPROPERTY(Transient) TObjectPtr<URefillButton> UploadButton;
 	UPROPERTY(Transient) TObjectPtr<URefillButton> ListButton;
 	UPROPERTY(Transient) TObjectPtr<URefillButton> KeepButton;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> ResultText;

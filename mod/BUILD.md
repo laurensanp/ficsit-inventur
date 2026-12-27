@@ -1,8 +1,8 @@
 # Building the client mod
 
 The mod `FicsitInventur` reads your pioneer's inventory and the bought schematics in the game and writes them every 2 seconds
-(only on changes) to `%LOCALAPPDATA%\ficsit-inventur\inventory.json`. The refill button in the inventory moves items out of the
-Dimensional Depot with the game's own server call, the same one as dragging them out by hand. `RequiredOnRemote: false`: the server needs neither the mod nor SML.
+(only on changes) to `%LOCALAPPDATA%\ficsit-inventur\inventory.json`. The refill and upload buttons in the inventory move items out of and into the
+Dimensional Depot with the game's own server calls, the same ones as dragging them by hand. `RequiredOnRemote: false`: the server needs neither the mod nor SML.
 
 It is built with the Satisfactory modding setup (the SML starter project), roughly following the
 [official guide](https://docs.ficsit.app/satisfactory-modding/latest/Development/BeginnersGuide/dependencies.html).

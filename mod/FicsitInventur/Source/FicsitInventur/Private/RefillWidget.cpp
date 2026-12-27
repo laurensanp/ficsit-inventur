@@ -126,6 +126,15 @@ void URefillWidget::Build()
 	RefillButton = TextButton(Box, TEXT("Refill"),
 		TEXT("Fills every item on your list up to one stack from the Dimensional Depot.\nTakes only what you are missing and always leaves the reserve in the depot."),
 		Orange, FLinearColor::Black, [this] { FRefill::Get().Start(Pioneer()); Refresh(); });
+	UploadButton = TextButton(Box, TEXT(""),
+		TEXT("Uploads everything in your inventory to the Dimensional Depot, one stack after the other, as far as the depot has room.\nGoes on when you close the inventory. Tools, weapons and other equipment stay, and so does what you pick up meanwhile. Click again to stop."),
+		Grey, Light, [this]
+		{
+			FRefill& Refill = FRefill::Get();
+			if (Refill.IsUploading()) Refill.StopUpload(TEXT("Upload stopped."));
+			else Refill.StartUpload(Pioneer());
+			Refresh();
+		});
 	ListButton = TextButton(Box, TEXT(""),
 		TEXT("Choose the items to refill: click an item to put it on your list or take it off.\nShows what is in the depot, what you carry and what is on your list."),
 		Grey, Light, [this]
@@ -202,12 +211,14 @@ static void SetLabel(UButton* Button, const FString& Value)
 
 void URefillWidget::Refresh()
 {
-	const FRefill& Refill = FRefill::Get();
+	FRefill& Refill = FRefill::Get();
+	UploadButton->SetIsEnabled(!Refill.IsBusy());
+	SetLabel(UploadButton, Refill.IsUploading() ? FString::Printf(TEXT("Stop upload (%d left)"), Refill.UploadLeft()) : TEXT("Upload everything"));
 	RefillButton->SetIsEnabled(!Refill.IsBusy());
 	SetLabel(RefillButton, Refill.IsBusy() ? TEXT("Refilling ...") : TEXT("Refill"));
 	SetLabel(ListButton, FString::Printf(TEXT("My items (%d)"), Refill.NumListed()));
 	SetLabel(KeepButton, FString::Printf(TEXT("Keep %d %% in depot"), Refill.ReservePercent()));
-	const bool bShow = !Refill.Message().IsEmpty() && FPlatformTime::Seconds() - Refill.MessageTime() < ResultSeconds;
+	const bool bShow = !Refill.Message().IsEmpty() && Refill.MessageAge() < ResultSeconds;
 	ResultText->SetVisibility(bShow ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (bShow) ResultText->SetText(FText::FromString(Refill.Message()));
 }
