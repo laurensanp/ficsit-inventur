@@ -1,5 +1,5 @@
 // Ficsit-Inventur: every 2 seconds, writes the local pioneer's inventory and bought schematics to a JSON file,
-// only when something changed. Read-only: changes nothing in the game, sends nothing to the server.
+// only when something changed. That part is read-only. The refill button in the inventory is in Refill*.
 #include "Modules/ModuleManager.h"
 #include "Containers/Ticker.h"
 #include "Engine/Engine.h"
@@ -12,51 +12,40 @@
 #include "Misc/Paths.h"
 #include "FGCharacterPlayer.h"
 #include "FGInventoryComponent.h"
-#include "FGInventoryComponentEquipment.h"
-#include "Equipment/FGEquipment.h"
 #include "FGSchematic.h"
 #include "FGSchematicManager.h"
+#include "Refill.h"
+#include "RefillWidget.h"
 
 class FFicsitInventurModule : public IModuleInterface
 {
 	FTSTicker::FDelegateHandle Ticker;
 	FString LastJson;
+	bool bRefillInstalled = false;
 
-	static AFGCharacterPlayer* LocalPioneer()
+	static APlayerController* LocalController()
 	{
 		if (!GEngine) return nullptr;
 		for (const FWorldContext& Context : GEngine->GetWorldContexts())
 		{
 			UWorld* World = Context.World();
 			if (!World || !World->IsGameWorld()) continue;
-			APlayerController* Controller = World->GetFirstPlayerController();
-			// In a vehicle the pawn is the vehicle: the last file then stays as it is
-			if (Controller) return Cast<AFGCharacterPlayer>(Controller->GetPawn());
+			if (APlayerController* Controller = World->GetFirstPlayerController()) return Controller;
 		}
 		return nullptr;
 	}
 
 	bool Tick(float)
 	{
-		AFGCharacterPlayer* Pioneer = LocalPioneer();
+		APlayerController* Controller = LocalController();
+		if (!bRefillInstalled && Controller) bRefillInstalled = URefillWidget::Install();
+
+		// In a vehicle the pawn is the vehicle: the last file then stays as it is
+		AFGCharacterPlayer* Pioneer = Controller ? Cast<AFGCharacterPlayer>(Controller->GetPawn()) : nullptr;
 		if (!Pioneer) return true;
 
 		TMap<FString, int32> Have;
-		auto Count = [&Have](UFGInventoryComponent* Inventory)
-		{
-			if (!Inventory) return;
-			TArray<FInventoryStack> Stacks;
-			Inventory->GetInventoryStacks(Stacks);
-			for (const FInventoryStack& S : Stacks)
-			{
-				if (S.HasItems()) Have.FindOrAdd(S.Item.GetItemClass()->GetName()) += S.NumItems;
-			}
-		};
-		Count(Pioneer->GetInventory());
-		for (uint8 Slot = (uint8)EEquipmentSlot::ES_ARMS; Slot < (uint8)EEquipmentSlot::ES_MAX; ++Slot)
-		{
-			Count(Pioneer->GetEquipmentSlot((EEquipmentSlot)Slot));
-		}
+		for (const TPair<FItemClass, int32>& Entry : FRefill::CountCarried(Pioneer)) Have.Add(Entry.Key->GetName(), Entry.Value);
 		Have.KeySort(TLess<FString>());
 
 		// Progress: every bought schematic (milestones, MAM, alternates, starting recipes).

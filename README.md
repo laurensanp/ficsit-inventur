@@ -34,6 +34,17 @@ Run it again for `[1] Update  [2] Settings  [3] Uninstall  [0] Cancel`.
 
 **Satisfactory must run in "Borderless Window" display mode.** In real fullscreen no window can sit on top.
 
+## Refill from the Dimensional Depot
+
+The mod adds a small **Depot Refill** panel next to your inventory:
+
+- **Refill** fills every item on your list up to one stack, and takes only what you are missing. What you carry in several stacks or have equipped counts.
+- **My items** opens the list: click an item to put it on or take it off. It offers what is in the depot and what you carry.
+- **Keep 25 % in depot**: this much of what the depot can hold of an item always stays in it, so refilling never empties it. Click to change it (0, 25, 50 or 75 %).
+- Afterwards the panel shows for a few seconds what was added and what is still missing, and why (depot low or inventory full).
+
+The list is kept in `refill.json` in the install folder. It is separate from the overlay's targets. The server does not need the mod.
+
 ## Settings (`settings.json`)
 
 | Field | Meaning |
